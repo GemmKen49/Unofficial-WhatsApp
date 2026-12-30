@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["engine", "uniffi-bindgen"]
+
+[profile.release]
+# NOT `strip = true`: stripping removes the UniFFI metadata symbols that bindgen reads
+# from the .so, so no Kotlin bindings would be generated. Gradle strips the APK copy anyway.
+strip = "debuginfo"
+# Speed and size of the engine: whole-program optimisation, one codegen unit (a slower build, a faster and smaller library).
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+

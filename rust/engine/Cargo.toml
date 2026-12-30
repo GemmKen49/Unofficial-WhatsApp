@@ -1,0 +1,47 @@
+[package]
+name = "whatsapp_classic_engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+uniffi = { version = "=0.28.3" }
+thiserror = "2"
+anyhow = "1"
+serde_json = "1"
+log = "0.4"
+android_logger = "0.14"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+# Upstream messaging library (pinned; see docs/architecture.md before bumping)
+# `simd` (a default feature upstream) needs nightly Rust (portable_simd), so default features
+# are off and every other default feature is listed explicitly. 0.8.0 no longer bundles SQLite
+# with `sqlite-storage` alone, so `sqlite-storage-bundled` is selected (Android has no system SQLite >= 3.54).
+# Needs Rust >= 1.95. The sibling crates (wacore-binary, tokio transport, ureq client) are re-exported
+# by whatsapp-rust and no longer declared here.
+whatsapp-rust = { version = "=0.9.0", default-features = false, features = [
+    "signal",
+    # 0.9.0: with default features off no TLS crypto provider is selected any more; pick one explicitly.
+    "ring",
+    "sqlite-storage",
+    "sqlite-storage-bundled",
+    "tokio-native",
+    "tokio-runtime",
+    "tokio-transport",
+    "ureq-client",
+    # Calls: 0.8.0 split the old `voip-runtime` (which included the native relay). `voip-mlow` = pure-Rust MLOW codec
+    # (no libopus / C toolchain), `voip-engine-wacore` = built-in media engine, `voip-relay-native` = native relay transport.
+    # The documented `voip` profile was tried and ended every call at once with no events, so the subset stays.
+    "voip-mlow",
+    "voip-engine-wacore",
+    "voip-relay-native",
+] }
+async-channel = "2"
+
+# Calls: pin rcgen to the version upstream's own Cargo.lock uses. rcgen 0.14.11+ changed `KeyPair::generate()` from ECDSA
+# P-256 to P-384, and rtc-dtls (the relay's DTLS) only accepts Ed25519 / P-256 / RSA keys, so with a floating version every
+# call failed with "dtls self-signed cert: Unsupported key_pair". This repo has no Cargo.lock, hence the explicit pin.
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }

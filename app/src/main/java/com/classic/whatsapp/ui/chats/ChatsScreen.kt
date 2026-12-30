@@ -1,0 +1,481 @@
+package com.classic.whatsapp.ui.chats
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import kotlin.math.roundToInt
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.classic.whatsapp.ClassicApp
+import com.classic.whatsapp.data.ChatEntity
+import com.classic.whatsapp.data.MessageEntity
+import com.classic.whatsapp.ui.Avatar
+import com.classic.whatsapp.ui.formatTime
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatsScreen(
+    onOpen: (String) -> Unit,
+    onStatus: (String) -> Unit,
+    onContacts: () -> Unit = {},
+    onSettings: () -> Unit = {},
+    onOpenInfo: (String) -> Unit = {},
+    onOpenGroup: (String) -> Unit = {},
+    /** Shows the chats the user hid instead of the normal list (opened from Settings). */
+    hiddenOnly: Boolean = false,
+    onBack: () -> Unit = {},
+) {
+    val app = LocalContext.current.applicationContext as ClassicApp
+    val chats by app.repo.chats.collectAsState(initial = null)
+    val status by app.status.collectAsState()
+    val statuses by app.repo.statuses().collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    val hiddenChats by app.repo.hiddenChats.collectAsState(initial = emptyList())
+    var actionsFor by remember { mutableStateOf<ChatEntity?>(null) }
+    var actionsMode by remember { mutableStateOf("menu") }
+    val pinned by app.settings.pinnedChats.collectAsState()
+    var popoverFor by remember { mutableStateOf<String?>(null) }
+    var selectedChats by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var groupDialog by remember { mutableStateOf(false) }
+    var createStatus by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
+    // Statuses are minimized to a thin row of avatars; a pull-down at the top opens them, the next pull-down reloads.
+    // The status strip behaves like a collapsing top bar: scrolling the list up shrinks it first, pulling down at the top opens
+    // it before the list moves, and on release it snaps to open or closed. 0 = minimized (avatars in the top bar), 1 = open.
+    var headerFraction by remember { mutableFloatStateOf(0f) }
+    var topBarPx by remember { mutableIntStateOf(0) }
+    val reloadEnabled by remember { derivedStateOf { headerFraction >= 0.99f } }
+    val statusGroups = rememberStatusGroups(statuses)
+    val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Safety net: when the list has moved away from the top the strip must be closed, whatever the scroll events did.
+    LaunchedEffect(Unit) {
+        snapshotFlow { chatListState.firstVisibleItemIndex > 0 && headerFraction > 0f }.collect { stuck ->
+            if (stuck) androidx.compose.animation.core.animate(headerFraction, 0f, animationSpec = androidx.compose.animation.core.tween(180)) { v, _ -> headerFraction = v }
+        }
+    }
+    // A message makes its chat jump to the top of the list: when the list was at the top, keep it there (it would stay anchored to the old first chat).
+    val topChatId = chats?.filter { !it.hidden || hiddenOnly }?.firstOrNull()?.chatId
+    LaunchedEffect(topChatId) {
+        if (chatListState.firstVisibleItemIndex <= 1) chatListState.animateScrollToItem(0)
+    }
+    val selecting = selectedChats.isNotEmpty()
+    val ctx = LocalContext.current
+    androidx.activity.compose.BackHandler(enabled = selecting) { selectedChats = emptySet() }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+      Box(Modifier.fillMaxWidth()) {
+        Column {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp).onSizeChanged { topBarPx = it.height },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (hiddenOnly) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            if (selecting) {
+                Text("${selectedChats.size} selected", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                val allPinned = selectedChats.all { it in pinned }
+                TextButton(onClick = { app.settings.setPinned(selectedChats, !allPinned); selectedChats = emptySet() }) { Text(if (allPinned) "Unpin" else "Pin") }
+                val people = chats.orEmpty().filter { it.chatId in selectedChats }
+                if (people.isNotEmpty() && people.all { !it.isGroup && it.chatId.endsWith("@s.whatsapp.net") }) {
+                    TextButton(onClick = { groupDialog = true }) { Text("Create group") }
+                }
+                TextButton(onClick = { selectedChats = emptySet() }) { Text("Cancel") }
+            } else
+            Column(Modifier.weight(1f)) {
+                Text(if (hiddenOnly) "Hidden chats" else "Chats", style = MaterialTheme.typography.titleLarge)
+                if (!hiddenOnly) Text(status, style = MaterialTheme.typography.bodySmall)
+            }
+            if (!hiddenOnly && !selecting) {
+                IconButton(onClick = onContacts) { Icon(Icons.Default.Person, contentDescription = "Contacts") }
+                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
+            }
+        }
+        // Room for the open strip (its height follows the scroll); the avatars themselves are drawn by StatusMorph on top.
+        if (!hiddenOnly) {
+            // The height is read while measuring, so the animation only re-lays-out; it does not recompose the screen every frame.
+            Box(Modifier.fillMaxWidth().layout { _, constraints ->
+                layout(constraints.maxWidth, (STRIP_HEIGHT.roundToPx() * headerFraction).roundToInt()) {}
+            })
+        }
+        }
+        if (!hiddenOnly) StatusMorph(statusGroups, { headerFraction }, topBarPx, onOpen = onStatus, onCreate = { createStatus = true }, onHistory = { historyOpen = true })
+      }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search (name, text or @username)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+
+        val list = if (hiddenOnly) hiddenChats else chats
+        var refreshing by remember { mutableStateOf(false) }
+        val pullState = rememberPullToRefreshState()
+        val headerPx = with(androidx.compose.ui.platform.LocalDensity.current) { STRIP_HEIGHT.toPx() }
+        val expandConnection = remember(hiddenOnly, headerPx) {
+            object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+                var direction = 0f // last drag direction: > 0 opening, < 0 closing
+                private fun move(dy: Float): Float {
+                    val before = headerFraction
+                    headerFraction = (headerFraction + dy / headerPx).coerceIn(0f, 1f)
+                    return (headerFraction - before) * headerPx
+                }
+                override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                    if (refreshing) return available // reloading: the list stays put until it has finished
+                    if (hiddenOnly || available.y == 0f) return androidx.compose.ui.geometry.Offset.Zero
+                    // A reload pull is in progress: let it shrink / cancel by itself, do not fold the strip under it.
+                    if (pullState.distanceFraction > 0f) return androidx.compose.ui.geometry.Offset.Zero
+                    direction = available.y
+                    // Scrolling the list up: the open strip folds first, the list only moves afterwards.
+                    return if (available.y < 0f && headerFraction > 0f) androidx.compose.ui.geometry.Offset(0f, move(available.y)) else androidx.compose.ui.geometry.Offset.Zero
+                }
+                override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                    if (hiddenOnly || available.y <= 0f || headerFraction >= 1f) return androidx.compose.ui.geometry.Offset.Zero
+                    // The list is at its top and the finger keeps moving down: the strip opens (and swallows the pull).
+                    return androidx.compose.ui.geometry.Offset(0f, move(available.y))
+                }
+                override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                    if (refreshing) return available
+                    settle()
+                    return androidx.compose.ui.unit.Velocity.Zero
+                }
+                override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                    settle()
+                    return androidx.compose.ui.unit.Velocity.Zero
+                }
+                private suspend fun settle() {
+                    if (hiddenOnly || headerFraction <= 0f || headerFraction >= 1f) return
+                    // Snap: a pull that already opened a fifth of it opens fully, a fold that already closed a fifth closes fully.
+                    val target = if (direction >= 0f) (if (headerFraction > 0.2f) 1f else 0f) else (if (headerFraction < 0.8f) 0f else 1f)
+                    androidx.compose.animation.core.animate(headerFraction, target, animationSpec = androidx.compose.animation.core.tween(220)) { v, _ -> headerFraction = v }
+                }
+            }
+        }
+        Box(
+            Modifier.weight(1f).fillMaxWidth()
+                .nestedScroll(expandConnection)
+                .pullToRefresh(
+                    state = pullState,
+                    isRefreshing = refreshing,
+                    enabled = hiddenOnly || reloadEnabled, // reloading only once the statuses are fully open
+                    onRefresh = {
+                        refreshing = true
+                        scope.launch {
+                            app.refreshNow()
+                            kotlinx.coroutines.delay(700)
+                            refreshing = false
+                        }
+                    },
+                ),
+        ) {
+        when {
+            list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            list.isEmpty() -> EmptyState(
+                if (hiddenOnly) "No hidden chats." else "No conversations yet.\nIncoming messages appear here, or open Contacts to start one.",
+            )
+            else -> {
+                val filtered = if (query.isBlank()) list else list.filter {
+                    // "@name" or "name" also finds a chat by the person's WhatsApp username (known from group member lists).
+                    val handle = query.trim().removePrefix("@")
+                    it.displayTitle.contains(query, ignoreCase = true) || it.lastText.contains(query, ignoreCase = true) ||
+                        (handle.isNotEmpty() && app.avatars.usernameOf(it.chatId)?.contains(handle, ignoreCase = true) == true)
+                }
+                if (filtered.isEmpty()) EmptyState("No matches.")
+                else LazyColumn(Modifier.fillMaxSize(), state = chatListState, userScrollEnabled = !refreshing) {
+                    // Pinned chats first (stable, so the original order is kept inside both parts).
+                    items(filtered.sortedByDescending { it.chatId in pinned }, key = { it.chatId }) { c ->
+                        Box {
+                            ChatRow(
+                                c,
+                                selected = c.chatId in selectedChats,
+                                pinned = c.chatId in pinned,
+                                onClick = {
+                                    if (selecting) selectedChats = if (c.chatId in selectedChats) selectedChats - c.chatId else selectedChats + c.chatId
+                                    else onOpen(c.chatId)
+                                },
+                                onLongClick = { if (!selecting) popoverFor = c.chatId },
+                                onAvatar = {
+                                    when {
+                                        selecting -> selectedChats = if (c.chatId in selectedChats) selectedChats - c.chatId else selectedChats + c.chatId
+                                        c.chatId.endsWith("@newsletter") -> onOpen(c.chatId)
+                                        c.isGroup -> onOpenGroup(c.chatId)
+                                        else -> onOpenInfo(c.chatId)
+                                    }
+                                },
+                            )
+                            // Popover next to the pressed chat.
+                            DropdownMenu(expanded = popoverFor == c.chatId, onDismissRequest = { popoverFor = null }) {
+                                DropdownMenuItem(text = { Text("Select") }, onClick = { popoverFor = null; selectedChats = selectedChats + c.chatId })
+                                DropdownMenuItem(
+                                    text = { Text(if (c.chatId in pinned) "Unpin" else "Pin to top") },
+                                    onClick = { popoverFor = null; app.settings.setPinned(listOf(c.chatId), c.chatId !in pinned) },
+                                )
+                                ChatActionItems(c, onDismissMenu = { popoverFor = null }, onDialog = { actionsMode = it; actionsFor = c })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.TopCenter)) { PullToRefreshDefaults.Indicator(state = pullState, isRefreshing = refreshing) }
+        }
+    }
+
+    actionsFor?.let { ChatActionsDialog(it, onDismiss = { actionsFor = null }, initialMode = actionsMode) }
+    if (createStatus) com.classic.whatsapp.ui.status.CreateStatusDialog { createStatus = false }
+    if (historyOpen) com.classic.whatsapp.ui.status.StatusHistoryDialog { historyOpen = false }
+
+    if (groupDialog) {
+        var subject by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!busy) groupDialog = false },
+            title = { Text("New group with ${selectedChats.size} chat(s)") },
+            text = {
+                OutlinedTextField(value = subject, onValueChange = { subject = it.take(100) }, singleLine = true, label = { Text("Group name") })
+            },
+            confirmButton = {
+                TextButton(enabled = subject.isNotBlank() && !busy, onClick = {
+                    busy = true
+                    val members = selectedChats.toList()
+                    scope.launch {
+                        try {
+                            val id = app.messaging.createGroup(subject.trim(), members)
+                            groupDialog = false
+                            selectedChats = emptySet()
+                            onOpen(id)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            android.widget.Toast.makeText(ctx, e.message ?: "Could not create the group", android.widget.Toast.LENGTH_LONG).show()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }) { Text(if (busy) "Creating…" else "Create") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { groupDialog = false }) { Text("Cancel") } },
+        )
+    }
+
+}
+
+private class StatusGroups(val mine: List<MessageEntity>, val others: List<Map.Entry<String, List<MessageEntity>>>)
+
+/** My statuses and everyone else's grouped per person (whatever id they used), unseen first, then newest. */
+@Composable
+private fun rememberStatusGroups(all: List<MessageEntity>): StatusGroups {
+    val app = LocalContext.current.applicationContext as ClassicApp
+    return remember(all) {
+        val statuses = com.classic.whatsapp.ui.status.dedupeStatuses(all, app.avatars::personKey)
+        StatusGroups(
+            mine = statuses.filter { it.fromMe },
+            others = statuses.filter { !it.fromMe }.groupBy { app.avatars.personKey(it.senderId) }.entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, List<MessageEntity>>> { e -> e.value.any { !it.incomingRead } }
+                        .thenByDescending { e -> e.value.maxOf { it.timestamp } },
+                ),
+        )
+    }
+}
+
+private val MINI_AVATAR = 26.dp
+private val FULL_AVATAR = 52.dp
+private val SLOT_WIDTH = 64.dp
+
+/**
+ * The status avatars as ONE row that morphs with the scroll: small, overlapping and seated in the middle of the top bar when
+ * minimized; larger, spaced out, labelled and centered below the title when open. The same pictures move and grow (no
+ * cross-fade); "My status" and the people beyond the first five slide in while it opens. Tapping only works when open.
+ */
+@Composable
+private fun StatusMorph(
+    groups: StatusGroups,
+    fraction: () -> Float,
+    topBarPx: Int,
+    onOpen: (String) -> Unit,
+    onCreate: () -> Unit,
+    onHistory: () -> Unit,
+) {
+    if (topBarPx == 0) return
+    val primary = MaterialTheme.colorScheme.primary
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val f = fraction().coerceIn(0f, 1f)
+    val open = f > 0.9f
+    val mine = groups.mine
+    val others = groups.others
+    val miniPx = with(density) { MINI_AVATAR.toPx() }
+    val y = androidx.compose.ui.util.lerp((topBarPx - miniPx) / 2f, topBarPx + with(density) { 8.dp.toPx() }, f)
+    val avatar = androidx.compose.ui.unit.lerp(MINI_AVATAR, FULL_AVATAR, f)
+    val slot = androidx.compose.ui.unit.lerp(MINI_AVATAR, SLOT_WIDTH, f)
+    val gap = androidx.compose.ui.unit.lerp((-9).dp, 12.dp, f)
+    val ringSeen = androidx.compose.ui.unit.lerp(1.dp, 1.dp, f)
+    val ringUnseen = androidx.compose.ui.unit.lerp(2.dp, 3.dp, f)
+    val pad = androidx.compose.ui.unit.lerp(2.dp, 5.dp, f)
+    var menu by remember { mutableStateOf(false) }
+    // Minimized: centered in the top bar. Open: at the left, like WhatsApp (the bias slides it over while it opens).
+    BoxWithConstraints(Modifier.fillMaxWidth().offset { androidx.compose.ui.unit.IntOffset(0, y.roundToInt()) }) {
+        Row(
+            Modifier.align(androidx.compose.ui.BiasAlignment(androidx.compose.ui.util.lerp(0f, -1f, f), -1f))
+                .padding(start = 12.dp * f)
+                .widthIn(max = (maxWidth - 12.dp * f).coerceAtLeast(0.dp))
+                .horizontalScroll(rememberScrollState(), enabled = open),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (f > 0.02f) { // My status: only exists while the strip is opening / open
+                Box(Modifier.width(SLOT_WIDTH * f).graphicsLayer { alpha = f }.clipToBounds()) {
+                    Column(Modifier.requiredWidth(SLOT_WIDTH).clickable(enabled = open) { menu = true }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(avatar)) {
+                            Box(
+                                Modifier.fillMaxSize()
+                                    .border(if (mine.isNotEmpty()) 2.dp else 1.dp, if (mine.isNotEmpty()) primary else outline, CircleShape)
+                                    .padding(pad),
+                            ) { Avatar(mine.lastOrNull()?.senderId ?: "me", "You", Modifier.fillMaxSize()) }
+                            Box(Modifier.align(Alignment.BottomEnd).size(20.dp).clip(CircleShape).background(primary), contentAlignment = Alignment.Center) {
+                                Text("+", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                        Text("My status", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp).graphicsLayer { alpha = f * f })
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Add status") }, onClick = { menu = false; onCreate() })
+                        DropdownMenuItem(
+                            text = { Text("View status") },
+                            enabled = mine.isNotEmpty(), // greyed out when there is nothing to view
+                            onClick = { menu = false; onOpen(mine.last().senderId) },
+                        )
+                        DropdownMenuItem(text = { Text("Status history") }, onClick = { menu = false; onHistory() })
+                    }
+                }
+                if (others.isNotEmpty()) Box(Modifier.padding(top = 0.dp).height(avatar).width(1.dp).graphicsLayer { alpha = f }.background(outline))
+            }
+            others.forEachIndexed { i, e ->
+                val extra = i >= 5 // beyond the five in the minimized row: they slide in
+                val unseen = e.value.any { !it.incomingRead }
+                val newest = e.value.maxByOrNull { it.timestamp }!!
+                val name = newest.senderName.ifBlank { newest.senderId.substringBefore('@') }
+                val width = if (extra) SLOT_WIDTH * f else slot
+                Box(Modifier.width(width).graphicsLayer { alpha = if (extra) f else 1f }.clipToBounds()) {
+                    Column(
+                        Modifier.requiredWidth(if (extra) SLOT_WIDTH else slot).clickable(enabled = open) { onOpen(newest.senderId) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(avatar).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
+                                .border(if (unseen) ringUnseen else ringSeen, if (unseen) primary else outline, CircleShape)
+                                .padding(pad),
+                        ) { Avatar(newest.senderId, name, Modifier.fillMaxSize()) }
+                        Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp).graphicsLayer { alpha = f * f })
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val STRIP_HEIGHT = 96.dp
+
+@Composable
+private fun EmptyState(text: String) {
+    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatRow(c: ChatEntity, onClick: () -> Unit, onLongClick: () -> Unit, onAvatar: () -> Unit, selected: Boolean = false, pinned: Boolean = false) {
+    val unread = c.unread > 0
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(
+            c.chatId,
+            c.displayTitle,
+            Modifier.padding(end = 12.dp).size(48.dp).combinedClickable(onClick = onAvatar, onLongClick = onLongClick),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                c.displayTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (unread) FontWeight.Bold else null,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                c.lastText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (unread) FontWeight.Medium else null,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 12.dp)) {
+            Text(
+                formatTime(c.lastTimestamp),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (unread) UnreadGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (pinned && !unread) Text("📌", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+            if (unread) {
+                Box(
+                    Modifier.padding(top = 4.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                        .background(UnreadGreen, CircleShape).padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (c.unread > 99) "99+" else c.unread.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val UnreadGreen = Color(0xFF25D366)
