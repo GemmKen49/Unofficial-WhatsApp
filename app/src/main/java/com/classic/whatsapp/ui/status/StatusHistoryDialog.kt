@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 fun StatusHistoryDialog(onDismiss: () -> Unit) {
     val app = LocalContext.current.applicationContext as ClassicApp
     val scope = rememberCoroutineScope()
-    val history by app.repo.statusHistory().collectAsState(initial = emptyList())
+    val history by androidx.compose.runtime.remember(Unit) { app.repo.statusHistory() }.collectAsState(initial = emptyList())
     var viewersOf by remember { mutableStateOf<MessageEntity?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     val fmt = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT) }

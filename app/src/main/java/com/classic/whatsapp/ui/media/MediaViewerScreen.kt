@@ -62,7 +62,7 @@ private fun isViewable(m: MessageEntity) =
 @Composable
 fun MediaViewerScreen(chatId: String, messageId: String, onBack: () -> Unit) {
     val app = LocalContext.current.applicationContext as ClassicApp
-    val all by app.repo.messages(chatId).collectAsState(initial = null as List<MessageEntity>?)
+    val all by androidx.compose.runtime.remember(chatId) { app.repo.messages(chatId) }.collectAsState(initial = null as List<MessageEntity>?)
     val list = all
     if (list == null) {
         Box(Modifier.fillMaxSize().background(Color.Black))

@@ -85,8 +85,8 @@ fun ChannelScreen(chatId: String, onBack: () -> Unit, onViewMedia: (String) -> U
     val halfTap = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
     val reactionStatus by repo.channelReactionStatus.collectAsState()
     val liveStatus by repo.channelLiveStatus.collectAsState()
-    val chat by repo.chat(chatId).collectAsState(initial = null)
-    val messages by repo.messages(chatId).collectAsState(initial = emptyList())
+    val chat by androidx.compose.runtime.remember(chatId) { repo.chat(chatId) }.collectAsState(initial = null)
+    val messages by androidx.compose.runtime.remember(chatId) { repo.messages(chatId) }.collectAsState(initial = emptyList())
     val downloading by repo.downloading.collectAsState()
     val foreground by repo.foreground.collectAsState()
     LaunchedEffect(chatId, foreground, messages.size) {

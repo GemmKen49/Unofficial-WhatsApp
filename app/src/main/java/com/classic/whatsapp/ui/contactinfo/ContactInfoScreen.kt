@@ -47,7 +47,7 @@ fun ContactInfoScreen(jid: String, onBack: () -> Unit, onMessage: (String) -> Un
     val username = avatars.usernameOf(jid)
     val pnJid = if (number.isNotBlank()) "$number@s.whatsapp.net" else jid
 
-    val chat by repo.chat(jid).collectAsState(initial = null)
+    val chat by androidx.compose.runtime.remember(jid) { repo.chat(jid) }.collectAsState(initial = null)
     val saved by repo.savedContacts.collectAsState(initial = emptyList())
     val savedEntry = saved.firstOrNull { it.jid == pnJid }
     val name = savedEntry?.name

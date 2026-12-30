@@ -46,7 +46,7 @@ fun GroupInfoScreen(
     val repo = app.repo
     val avatars = app.avatars
     val scope = rememberCoroutineScope()
-    val chat by repo.chat(groupId).collectAsState(initial = null)
+    val chat by androidx.compose.runtime.remember(groupId) { repo.chat(groupId) }.collectAsState(initial = null)
 
     var details by remember { mutableStateOf<GroupDetailsInfo?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }

@@ -37,9 +37,9 @@ class AvatarStore(private val ctx: Context, private val client: MessagingClient)
     val rev: StateFlow<Int> = _rev.asStateFlow()
 
     /** Id without a device suffix, e.g. `4917012345:12@s.whatsapp.net` -> `4917012345@s.whatsapp.net`. */
-    fun normalize(jid: String): String = jid.replace(Regex(":\\d+@"), "@")
+    fun normalize(jid: String): String = jid.replace(DEVICE_SUFFIX, "@")
 
-    private fun key(jid: String) = normalize(jid).replace(Regex("[^A-Za-z0-9._-]"), "_")
+    private fun key(jid: String) = normalize(jid).replace(UNSAFE_CHARS, "_")
 
     private fun thumb(jid: String) = File(dir, key(jid) + ".jpg")
 
@@ -226,6 +226,8 @@ class AvatarStore(private val ctx: Context, private val client: MessagingClient)
     }
 
     private companion object {
+        val DEVICE_SUFFIX = Regex(":\\d+@")
+        val UNSAFE_CHARS = Regex("[^A-Za-z0-9._-]")
         const val DAY_MS = 24L * 60 * 60 * 1000
         const val RETRY_MS = 5L * 60 * 1000
         const val MAX_BYTES = 8L * 1024 * 1024

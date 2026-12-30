@@ -21,7 +21,7 @@ import com.classic.whatsapp.ui.PhotoViewerDialog
 @Composable
 fun ChannelInfoScreen(chatId: String, onBack: () -> Unit) {
     val repo = (LocalContext.current.applicationContext as ClassicApp).repo
-    val chat by repo.chat(chatId).collectAsState(initial = null)
+    val chat by androidx.compose.runtime.remember(chatId) { repo.chat(chatId) }.collectAsState(initial = null)
     val meta = remember(chatId, chat) { repo.channelMeta(chatId) }
     var photo by remember { mutableStateOf(false) }
     val name = meta?.name?.ifBlank { null } ?: chat?.displayTitle ?: "Channel"

@@ -107,8 +107,8 @@ fun ConversationScreen(
     val ctx = LocalContext.current
     val app = ctx.applicationContext as ClassicApp
     val repo = app.repo
-    val messages by repo.messages(chatId).collectAsState(initial = emptyList())
-    val chat by repo.chat(chatId).collectAsState(initial = null as ChatEntity?)
+    val messages by androidx.compose.runtime.remember(chatId) { repo.messages(chatId) }.collectAsState(initial = emptyList())
+    val chat by androidx.compose.runtime.remember(chatId) { repo.chat(chatId) }.collectAsState(initial = null as ChatEntity?)
     val startCall = com.classic.whatsapp.calls.rememberCallStarter()
     var callMenu by remember { mutableStateOf(false) }
     val foreground by repo.foreground.collectAsState()
@@ -211,7 +211,7 @@ fun ConversationScreen(
         }
         starts
     }
-    val pinnedRaw by repo.pinned(chatId).collectAsState(initial = emptyList())
+    val pinnedRaw by androidx.compose.runtime.remember(chatId) { repo.pinned(chatId) }.collectAsState(initial = emptyList())
     val pinClock by produceState(System.currentTimeMillis()) { while (true) { delay(20_000); value = System.currentTimeMillis() } }
     val pinnedMessages = remember(pinnedRaw, pinClock) { pinnedRaw.filter { it.pinnedUntil > pinClock } }
     var pinIdx by remember(chatId) { mutableIntStateOf(0) }
@@ -514,7 +514,7 @@ fun ConversationScreen(
                 modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
-    val readReceipts by repo.readReceipts(chatId).collectAsState(initial = emptyList())
+    val readReceipts by androidx.compose.runtime.remember(chatId) { repo.readReceipts(chatId) }.collectAsState(initial = emptyList())
     // Each member's marker sits under the LAST of my messages that member has read (WhatsApp-style "seen up to here").
     val readerStacks: Map<String, List<String>> = remember(readReceipts, messages, chat?.isGroup, me) {
         if (chat?.isGroup != true || readReceipts.isEmpty()) emptyMap() else {

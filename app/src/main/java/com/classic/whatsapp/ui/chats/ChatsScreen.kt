@@ -45,6 +45,9 @@ import com.classic.whatsapp.ui.Avatar
 import com.classic.whatsapp.ui.formatTime
 import kotlinx.coroutines.launch
 
+/** The last chat list shown; only a first frame while the database is read again. */
+private var lastChats: List<ChatEntity>? = null
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsScreen(
@@ -59,9 +62,10 @@ fun ChatsScreen(
     onBack: () -> Unit = {},
 ) {
     val app = LocalContext.current.applicationContext as ClassicApp
-    val chats by app.repo.chats.collectAsState(initial = null)
+    val chats by app.repo.chats.collectAsState(initial = lastChats)
+    SideEffect { lastChats = chats }
     val status by app.status.collectAsState()
-    val statuses by app.repo.statuses().collectAsState(initial = emptyList())
+    val statuses by androidx.compose.runtime.remember(System.currentTimeMillis() / 3_600_000L) { app.repo.statuses() }.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     val hiddenChats by app.repo.hiddenChats.collectAsState(initial = emptyList())

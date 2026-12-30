@@ -67,7 +67,7 @@ fun StatusViewerScreen(senderId: String, onBack: () -> Unit) {
     val app = ctx.applicationContext as ClassicApp
     val repo = app.repo
     val scope = rememberCoroutineScope()
-    val all by repo.statuses().collectAsState(initial = null as List<MessageEntity>?)
+    val all by androidx.compose.runtime.remember(System.currentTimeMillis() / 3_600_000L) { repo.statuses() }.collectAsState(initial = null as List<MessageEntity>?)
     var poster by remember { mutableStateOf(senderId) }
     var index by remember(poster) { mutableStateOf<Int?>(null) }
     var reply by remember { mutableStateOf("") }
