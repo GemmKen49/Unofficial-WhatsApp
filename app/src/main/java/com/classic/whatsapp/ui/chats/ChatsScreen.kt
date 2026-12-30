@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.classic.whatsapp.ClassicApp
+import com.classic.whatsapp.R
+import androidx.compose.ui.res.painterResource
 import com.classic.whatsapp.data.ChatEntity
 import com.classic.whatsapp.data.MessageEntity
 import com.classic.whatsapp.ui.Avatar
@@ -62,6 +64,8 @@ fun ChatsScreen(
     /** Shows the chats the user hid instead of the normal list (opened from Settings). */
     hiddenOnly: Boolean = false,
     onBack: () -> Unit = {},
+    /** The app's navigation bar; the selection toolbar takes its place while chats are selected. */
+    bottomBar: @Composable () -> Unit = {},
 ) {
     val app = LocalContext.current.applicationContext as ClassicApp
     val chats by app.repo.chats.collectAsState(initial = lastChats)
@@ -74,7 +78,6 @@ fun ChatsScreen(
     var actionsFor by remember { mutableStateOf<ChatEntity?>(null) }
     var actionsMode by remember { mutableStateOf("menu") }
     val pinned by app.settings.pinnedChats.collectAsState()
-    var popoverFor by remember { mutableStateOf<String?>(null) }
     var selectedChats by remember { mutableStateOf<Set<String>>(emptySet()) }
     var groupDialog by remember { mutableStateOf(false) }
     var createStatus by remember { mutableStateOf(false) }
@@ -82,7 +85,10 @@ fun ChatsScreen(
     // Statuses are minimized to a thin row of avatars; a pull-down at the top opens them, the next pull-down reloads.
     // The status strip behaves like a collapsing top bar: scrolling the list up shrinks it first, pulling down at the top opens
     // it before the list moves, and on release it snaps to open or closed. 0 = minimized (avatars in the top bar), 1 = open.
-    var headerFraction by remember { mutableFloatStateOf(0f) }
+    var headerFraction by remember { mutableFloatStateOf(if (!hiddenOnly && StripMemory.open) 1f else 0f) }
+    if (!hiddenOnly) LaunchedEffect(Unit) {
+        snapshotFlow { headerFraction }.collect { if (it == 0f || it == 1f) StripMemory.open = it == 1f }
+    }
     var topBarPx by remember { mutableIntStateOf(0) }
     val reloadEnabled by remember { derivedStateOf { headerFraction >= 0.99f } }
     val statusGroups = rememberStatusGroups(statuses)
@@ -105,7 +111,19 @@ fun ChatsScreen(
     androidx.activity.compose.BackHandler(enabled = selecting) { selectedChats = emptySet() }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-      Box(Modifier.fillMaxWidth()) {
+      val stripScrollable by remember { derivedStateOf { headerFraction > 0.9f } }
+      val stripScrolling = androidx.compose.foundation.gestures.rememberScrollableState { delta ->
+          val before = StripMemory.scroll.floatValue.coerceAtMost(StripMemory.maxScroll)
+          StripMemory.scroll.floatValue = (before - delta).coerceIn(0f, StripMemory.maxScroll)
+          before - StripMemory.scroll.floatValue
+      }
+      Box(
+          Modifier.fillMaxWidth().scrollable(
+              state = stripScrolling,
+              orientation = androidx.compose.foundation.gestures.Orientation.Horizontal,
+              enabled = stripScrollable,
+          ),
+      ) {
         Column {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp).onSizeChanged { topBarPx = it.height },
@@ -114,12 +132,6 @@ fun ChatsScreen(
             if (hiddenOnly) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
             if (selecting) {
                 Text("${selectedChats.size} selected", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                val allPinned = selectedChats.all { it in pinned }
-                TextButton(onClick = { app.settings.setPinned(selectedChats, !allPinned); selectedChats = emptySet() }) { Text(if (allPinned) "Unpin" else "Pin") }
-                val people = chats.orEmpty().filter { it.chatId in selectedChats }
-                if (people.isNotEmpty() && people.all { !it.isGroup && it.chatId.endsWith("@s.whatsapp.net") }) {
-                    TextButton(onClick = { groupDialog = true }) { Text("Create group") }
-                }
                 TextButton(onClick = { selectedChats = emptySet() }) { Text("Cancel") }
             } else
             Column(Modifier.weight(1f)) {
@@ -233,41 +245,40 @@ fun ChatsScreen(
                 else LazyColumn(Modifier.fillMaxSize(), state = chatListState, userScrollEnabled = !refreshing) {
                     // Pinned chats first (stable, so the original order is kept inside both parts).
                     items(filtered.sortedByDescending { it.chatId in pinned }, key = { it.chatId }) { c ->
-                        Box {
-                            ChatRow(
-                                c,
-                                selected = c.chatId in selectedChats,
-                                pinned = c.chatId in pinned,
-                                onClick = {
-                                    if (selecting) selectedChats = if (c.chatId in selectedChats) selectedChats - c.chatId else selectedChats + c.chatId
-                                    else onOpen(c.chatId)
-                                },
-                                onLongClick = { if (!selecting) popoverFor = c.chatId },
-                                onAvatar = {
-                                    when {
-                                        selecting -> selectedChats = if (c.chatId in selectedChats) selectedChats - c.chatId else selectedChats + c.chatId
-                                        c.chatId.endsWith("@newsletter") -> onOpen(c.chatId)
-                                        c.isGroup -> onOpenGroup(c.chatId)
-                                        else -> onOpenInfo(c.chatId)
-                                    }
-                                },
-                            )
-                            // Popover next to the pressed chat.
-                            DropdownMenu(expanded = popoverFor == c.chatId, onDismissRequest = { popoverFor = null }) {
-                                DropdownMenuItem(text = { Text("Select") }, onClick = { popoverFor = null; selectedChats = selectedChats + c.chatId })
-                                DropdownMenuItem(
-                                    text = { Text(if (c.chatId in pinned) "Unpin" else "Pin to top") },
-                                    onClick = { popoverFor = null; app.settings.setPinned(listOf(c.chatId), c.chatId !in pinned) },
-                                )
-                                ChatActionItems(c, onDismissMenu = { popoverFor = null }, onDialog = { actionsMode = it; actionsFor = c })
-                            }
-                        }
+                        ChatRow(
+                            c,
+                            selected = c.chatId in selectedChats,
+                            pinned = c.chatId in pinned,
+                            onClick = {
+                                if (selecting) selectedChats = if (c.chatId in selectedChats) selectedChats - c.chatId else selectedChats + c.chatId
+                                else onOpen(c.chatId)
+                            },
+                            onLongClick = { selectedChats = selectedChats + c.chatId },
+                            onAvatar = {
+                                when {
+                                    selecting -> selectedChats = if (c.chatId in selectedChats) selectedChats - c.chatId else selectedChats + c.chatId
+                                    c.chatId.endsWith("@newsletter") -> onOpen(c.chatId)
+                                    c.isGroup -> onOpenGroup(c.chatId)
+                                    else -> onOpenInfo(c.chatId)
+                                }
+                            },
+                        )
                     }
                 }
             }
         }
         Box(Modifier.align(Alignment.TopCenter)) { PullToRefreshDefaults.Indicator(state = pullState, isRefreshing = refreshing) }
         }
+        val chosen = (if (hiddenOnly) hiddenChats else chats.orEmpty()).filter { it.chatId in selectedChats }
+        if (selecting) {
+            SelectionBar(
+                chosen,
+                pinned = pinned,
+                onDone = { selectedChats = emptySet() },
+                onDialog = { mode, chat -> actionsMode = mode; actionsFor = chat },
+                onCreateGroup = { groupDialog = true },
+            )
+        } else bottomBar()
     }
 
     actionsFor?.let { ChatActionsDialog(it, onDismiss = { actionsFor = null }, initialMode = actionsMode) }
@@ -328,6 +339,18 @@ private fun rememberStatusGroups(all: List<MessageEntity>): StatusGroups {
     }
 }
 
+/** The status strip as it was left, for as long as the app stays open (cleared when it is started again). */
+internal object StripMemory {
+    var open = false
+    val scroll = mutableFloatStateOf(0f)
+    var maxScroll = 0f
+
+    fun reset() {
+        open = false
+        scroll.floatValue = 0f
+    }
+}
+
 private val MINI_AVATAR = 26.dp
 private val FULL_AVATAR = 52.dp
 private val SLOT_WIDTH = 64.dp
@@ -355,7 +378,7 @@ private fun StatusMorph(
     val mine = groups.mine
     val others = groups.others
     var menu by remember { mutableStateOf(false) }
-    var scroll by remember { mutableFloatStateOf(0f) }
+    var scroll by StripMemory.scroll
 
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth.toFloat()
@@ -373,11 +396,7 @@ private fun StatusMorph(
         val otherStep = px(SLOT_WIDTH) + px(12.dp)
         val content = if (others.isEmpty()) width else firstOtherX + (others.size - 1) * otherStep + px(SLOT_WIDTH) / 2f + px(12.dp)
         val maxScroll = (content - width).coerceAtLeast(0f)
-        val scrolling = androidx.compose.foundation.gestures.rememberScrollableState { delta ->
-            val before = scroll.coerceAtMost(maxScroll)
-            scroll = (before - delta).coerceIn(0f, maxScroll)
-            before - scroll
-        }
+        SideEffect { StripMemory.maxScroll = maxScroll }
 
         // Places a full-size item (avatar centre at SLOT_WIDTH/2, FULL_AVATAR/2) for the current fraction.
         fun Modifier.travel(miniX: Float, openX: Float, fade: (Float) -> Float) =
@@ -396,15 +415,9 @@ private fun StatusMorph(
         // "My status" and the divider are not in the minimized row: they fade in late, clear of the title.
         val late: (Float) -> Float = { ((it - 0.6f) / 0.4f).coerceIn(0f, 1f) }
 
-        Box(
-            Modifier.fillMaxSize().scrollable(
-                state = scrolling,
-                orientation = androidx.compose.foundation.gestures.Orientation.Horizontal,
-                enabled = open,
-            ),
-        ) {
+        Box(Modifier.fillMaxSize()) {
             Column(
-                Modifier.travel(miniFirstX, myX, late).width(SLOT_WIDTH).clickable(enabled = open) { menu = true },
+                Modifier.travel(miniFirstX, myX, late).width(SLOT_WIDTH).then(if (open) Modifier.clickable { menu = true } else Modifier),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.size(FULL_AVATAR)) {
@@ -453,7 +466,7 @@ private fun StatusMorph(
                     ) {
                         Box(
                             Modifier.size(FULL_AVATAR).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
-                                .clickable(enabled = open) { onOpen(newest.senderId) }
+                                .then(if (open) Modifier.clickable { onOpen(newest.senderId) } else Modifier)
                                 .border(if (unseen) 3.dp else 1.dp, if (unseen) primary else outline, CircleShape)
                                 .padding(5.dp),
                         ) { Avatar(newest.senderId, name, Modifier.fillMaxSize()) }
@@ -531,6 +544,95 @@ private fun ChatRow(c: ChatEntity, onClick: () -> Unit, onLongClick: () -> Unit,
             }
         }
     }
+}
+
+/** Actions for the selected chats, shown where the navigation bar normally is. */
+@Composable
+private fun SelectionBar(
+    chats: List<ChatEntity>,
+    pinned: Set<String>,
+    onDone: () -> Unit,
+    onDialog: (String, ChatEntity) -> Unit,
+    onCreateGroup: () -> Unit,
+) {
+    val app = LocalContext.current.applicationContext as ClassicApp
+    val saved by app.repo.savedContacts.collectAsState(initial = emptyList())
+    var confirm by remember { mutableStateOf<String?>(null) }
+    val one = chats.singleOrNull()
+    val allPinned = chats.isNotEmpty() && chats.all { it.chatId in pinned }
+    val allMuted = chats.isNotEmpty() && chats.all { it.mutedUntil > System.currentTimeMillis() }
+    val allHidden = chats.isNotEmpty() && chats.all { it.hidden }
+
+    NavigationBar {
+        @Composable
+        fun action(icon: Int, label: String, onClick: () -> Unit) = NavigationBarItem(
+            selected = false,
+            enabled = chats.isNotEmpty(),
+            onClick = onClick,
+            icon = { Icon(painterResource(icon), contentDescription = null) },
+            label = { Text(label, maxLines = 1) },
+        )
+        action(R.drawable.ic_push_pin, if (allPinned) "Unpin" else "Pin") {
+            app.settings.setPinned(chats.map { it.chatId }, !allPinned)
+            onDone()
+        }
+        action(if (allMuted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, if (allMuted) "Unmute" else "Mute") {
+            when {
+                allMuted -> { app.appScope.launch { chats.forEach { app.repo.setMuted(it.chatId, 0L) } }; onDone() }
+                one != null -> { onDialog("mute", one); onDone() }
+                else -> confirm = "mute"
+            }
+        }
+        if (one != null) {
+            val isPerson = !one.isGroup && !one.chatId.endsWith("@newsletter")
+            val isContact = saved.any { it.jid == one.chatId }
+            if (isPerson && !isContact) action(R.drawable.ic_person_add, "Add") { onDialog("addcontact", one); onDone() }
+            else action(R.drawable.ic_edit, "Rename") { onDialog("rename", one); onDone() }
+        }
+        action(if (allHidden) R.drawable.ic_visibility else R.drawable.ic_visibility_off, if (allHidden) "Unhide" else "Hide") {
+            app.appScope.launch { chats.forEach { if (allHidden) app.repo.unhide(it.chatId) else app.repo.hide(it.chatId) } }
+            onDone()
+        }
+        action(R.drawable.ic_delete, "Delete") {
+            if (one != null) { onDialog("delete", one); onDone() } else confirm = "delete"
+        }
+        if (chats.isNotEmpty() && chats.all { !it.isGroup && it.chatId.endsWith("@s.whatsapp.net") }) {
+            action(R.drawable.ic_group_add, "Group", onCreateGroup)
+        }
+    }
+
+    if (confirm == "mute") AlertDialog(
+        onDismissRequest = { confirm = null },
+        title = { Text("Mute ${chats.size} chats") },
+        text = {
+            Column {
+                val hour = 60L * 60 * 1000
+                listOf("8 hours" to 8 * hour, "1 week" to 7 * 24 * hour, "Always" to Long.MAX_VALUE).forEach { (label, span) ->
+                    TextButton(onClick = {
+                        val until = if (span == Long.MAX_VALUE) span else System.currentTimeMillis() + span
+                        app.appScope.launch { chats.forEach { app.repo.setMuted(it.chatId, until) } }
+                        confirm = null
+                        onDone()
+                    }) { Text(label) }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+    )
+    if (confirm == "delete") AlertDialog(
+        onDismissRequest = { confirm = null },
+        title = { Text("Delete ${chats.size} chats?") },
+        text = { Text("Deletes the messages and downloaded media on this device only.") },
+        confirmButton = {
+            TextButton(onClick = {
+                app.appScope.launch { chats.forEach { app.repo.delete(it.chatId) } }
+                confirm = null
+                onDone()
+            }) { Text("Delete") }
+        },
+        dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+    )
 }
 
 private val UnreadGreen = Color(0xFF25D366)

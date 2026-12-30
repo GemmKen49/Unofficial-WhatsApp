@@ -43,5 +43,5 @@ async-channel = "2"
 
 # Calls: pin rcgen to the version upstream's own Cargo.lock uses. rcgen 0.14.11+ changed `KeyPair::generate()` from ECDSA
 # P-256 to P-384, and rtc-dtls (the relay's DTLS) only accepts Ed25519 / P-256 / RSA keys, so with a floating version every
-# call failed with "dtls self-signed cert: Unsupported key_pair". This repo has no Cargo.lock, hence the explicit pin.
+# call failed with "dtls self-signed cert: Unsupported key_pair". The pin keeps this true if rust/Cargo.lock is ever regenerated.
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }

@@ -12,14 +12,23 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -123,45 +132,38 @@ private fun MainScaffold() {
         if (s != null && s.target == null) nav.navigate(SHARE) { launchSingleTop = true }
     }
 
-    Scaffold(
-        bottomBar = {
-            // Slides with the screen transition (same duration) instead of popping in when a chat is closed.
-            androidx.compose.animation.AnimatedVisibility(
-                visible = route == CALLS || route == CHATS || route == COMMUNITIES || route == PROFILE,
-                // Same sideways motion as the tab screens (they leave to the left by a quarter of the width and come back from there).
-                enter = slideInHorizontally(tween(SLIDE_MS)) { -it / 4 } + androidx.compose.animation.fadeIn(tween(SLIDE_MS)),
-                exit = slideOutHorizontally(tween(SLIDE_MS)) { -it / 4 } + androidx.compose.animation.fadeOut(tween(SLIDE_MS)),
-            ) {
-                NavigationBar {
-                    Tab.entries.forEach { t ->
-                        NavigationBarItem(
-                            selected = route == t.route,
-                            onClick = {
-                                nav.navigate(t.route) {
-                                    popUpTo(nav.graph.startDestinationId) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                when (t) {
-                                    Tab.Calls -> Icon(Icons.Default.Call, contentDescription = null)
-                                    Tab.Chats -> Icon(Icons.Default.MailOutline, contentDescription = null)
-                                    Tab.Communities -> Icon(painterResource(R.drawable.ic_communities), contentDescription = null)
-                                    Tab.Profile -> Icon(Icons.Default.Person, contentDescription = null)
-                                }
-                            },
-                            label = { Text(t.label) },
-                        )
-                    }
-                }
+    // The bar is part of each tab screen (not a layer of its own), so it slides together with it and a chat opening
+    // covers both. This also keeps every screen the same size for the whole transition.
+    val bottomBar: @Composable (Tab) -> Unit = { current ->
+        NavigationBar {
+            Tab.entries.forEach { t ->
+                NavigationBarItem(
+                    selected = current == t,
+                    onClick = {
+                        nav.navigate(t.route) {
+                            popUpTo(nav.graph.startDestinationId) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                    icon = {
+                        when (t) {
+                            Tab.Calls -> Icon(Icons.Default.Call, contentDescription = null)
+                            Tab.Chats -> Icon(Icons.Default.MailOutline, contentDescription = null)
+                            Tab.Communities -> Icon(painterResource(R.drawable.ic_communities), contentDescription = null)
+                            Tab.Profile -> Icon(Icons.Default.Person, contentDescription = null)
+                        }
+                    },
+                    label = { Text(t.label) },
+                )
             }
-        },
-    ) { pad ->
+        }
+    }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         NavHost(
             nav,
             startDestination = CHATS,
-            modifier = Modifier.padding(pad).consumeWindowInsets(pad),
             enterTransition = {
                 if (isOverlay(targetState.destination.route)) slideInHorizontally(tween(SLIDE_MS)) { it }
                 else EnterTransition.None
@@ -180,8 +182,10 @@ private fun MainScaffold() {
             },
         ) {
             composable(CHATS) {
-                Opaque {
+                // The bar handles the bottom inset itself, so only the top and the sides are applied here.
+                TopInsets {
                     ChatsScreen(
+                        bottomBar = { bottomBar(Tab.Chats) },
                         onOpen = { id -> nav.navigate("chat/${Uri.encode(id)}") },
                         onStatus = { id -> nav.navigate("status/${Uri.encode(id)}") },
                         onContacts = { nav.navigate(CONTACTS) },
@@ -201,7 +205,7 @@ private fun MainScaffold() {
                     )
                 }
             }
-            composable(CALLS) { com.classic.whatsapp.ui.calls.CallsScreen() }
+            composable(CALLS) { Tabbed({ bottomBar(Tab.Calls) }) { com.classic.whatsapp.ui.calls.CallsScreen() } }
             composable(PRIVACY) { Opaque { PrivacyScreen(onBack = { nav.popBackStack() }) } }
             composable(STORAGE) { Opaque { StorageScreen(onBack = { nav.popBackStack() }) } }
             composable(HIDDEN) {
@@ -216,7 +220,7 @@ private fun MainScaffold() {
                     )
                 }
             }
-            composable(PROFILE) { Opaque { ProfileScreen(onBack = {}, showBack = false) } }
+            composable(PROFILE) { Tabbed({ bottomBar(Tab.Profile) }) { ProfileScreen(onBack = {}, showBack = false) } }
             composable(CONTACTS) {
                 Opaque {
                     ContactsScreen(
@@ -227,7 +231,7 @@ private fun MainScaffold() {
                 }
             }
             composable(COMMUNITIES) {
-                Opaque {
+                Tabbed({ bottomBar(Tab.Communities) }) {
                     CommunitiesScreen(
                         onOpenChat = { id -> nav.navigate("chat/${Uri.encode(id)}") },
                         onOpenChannel = { id -> nav.navigate("channel/${Uri.encode(id)}") },
@@ -339,17 +343,49 @@ private fun MainScaffold() {
                     navArgument("id") { type = NavType.StringType },
                 ),
             ) { entry ->
-                MediaViewerScreen(
-                    chatId = Uri.decode(entry.arguments?.getString("chatId").orEmpty()),
-                    messageId = Uri.decode(entry.arguments?.getString("id").orEmpty()),
-                    onBack = { nav.popBackStack() },
-                )
+                Opaque {
+                    MediaViewerScreen(
+                        chatId = Uri.decode(entry.arguments?.getString("chatId").orEmpty()),
+                        messageId = Uri.decode(entry.arguments?.getString("id").orEmpty()),
+                        onBack = { nav.popBackStack() },
+                    )
+                }
             }
         }
     }
 }
 
+/** A full screen without the navigation bar: kept clear of the system bars. */
 @Composable
 private fun Opaque(content: @Composable () -> Unit) {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, content = content)
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) { content() }
+    }
+}
+
+/** Status bar and side insets only, for a screen that draws the navigation bar at its bottom. */
+@Composable
+private fun TopInsets(content: @Composable () -> Unit) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+            content()
+        }
+    }
+}
+
+/** A tab screen with the navigation bar under it. */
+@Composable
+private fun Tabbed(bar: @Composable () -> Unit, content: @Composable () -> Unit) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize()) {
+            // The bar (80 dp) and the system inset below it are already taken: the keyboard padding must not add them again.
+            val below = 80.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            Box(
+                Modifier.weight(1f).fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .consumeWindowInsets(PaddingValues(bottom = below)),
+            ) { content() }
+            bar()
+        }
+    }
 }
