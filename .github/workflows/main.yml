@@ -1,9 +1,15 @@
 name: unpack-and-build
-# Upload a whatsapp-classic-*.zip to the repo root; this extracts it and builds the APK.
+# Upload a whatsapp-classic-*.zip to the repo root: it is unpacked, committed, removed, and the APK is built.
 on:
   push:
     paths: ["*.zip"]
   workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: unpack-and-build
 
 jobs:
   apk:
@@ -13,13 +19,43 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract newest zip into workspace
+      - name: Unpack newest zip, commit it, delete the zip
         run: |
-          ZIP="$(ls ./*.zip | sort -V | tail -n1)"
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(./*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "No zip in the repo root: building the committed source."
+            exit 0
+          fi
+          ZIP="$(printf '%s\n' "${zips[@]}" | sort -V | tail -n1)"
           echo "Using $ZIP"
-          unzip -oq "$ZIP" -x ".github/*"
+
+          # Safeguard: check the zip in a temporary folder before touching the repo.
+          unzip -tq "$ZIP"
+          TMP="$(mktemp -d)"
+          unzip -q "$ZIP" -x ".github/*" -d "$TMP"
+          for f in settings.gradle.kts app/build.gradle.kts scripts/build-rust.sh rust signing/classic.p12; do
+            [ -e "$TMP/$f" ] || { echo "::error::$ZIP is missing $f - nothing was changed"; exit 1; }
+          done
+
+          # Mirror source folders so files removed in a new version do not linger.
+          for d in app docs rust scripts signing; do
+            [ -d "$TMP/$d" ] || continue
+            mkdir -p "$d"
+            find "$d" -type f ! -name Cargo.lock -delete
+            cp -a "$TMP/$d/." "$d/"
+          done
+          find "$TMP" -maxdepth 1 -type f -exec cp {} . \;
           chmod +x scripts/build-rust.sh
-          ls
+          rm -f ./*.zip
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Unpack ${ZIP#./}"
+          git pull --rebase
+          git push
 
       - uses: actions/setup-java@v4
         with:
@@ -51,15 +87,33 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Build APK
+      # The release build is the fast one. The debug build is the safeguard if release fails or misbehaves.
+      - name: Build release APK
+        id: release
+        continue-on-error: true
+        run: gradle :app:assembleRelease --no-daemon
+
+      - name: Build debug APK (fallback)
         run: gradle :app:assembleDebug --no-daemon
 
       - uses: actions/upload-artifact@v4
+        if: steps.release.outcome == 'success'
         with:
           name: whatsapp-classic-apk
+          path: app/build/outputs/apk/release/app-release.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whatsapp-classic-debug-fallback
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: Cargo.lock
           path: rust/Cargo.lock
+
+      - name: Flag a failed release build
+        if: steps.release.outcome != 'success'
+        run: |
+          echo "::error::Release build failed (see 'Build release APK'). Only the slower debug APK was produced."
+          exit 1
