@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -47,6 +48,7 @@ import kotlinx.coroutines.launch
 
 /** The last chat list shown; only a first frame while the database is read again. */
 private var lastChats: List<ChatEntity>? = null
+private var lastStatuses: List<MessageEntity> = emptyList()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,7 +67,7 @@ fun ChatsScreen(
     val chats by app.repo.chats.collectAsState(initial = lastChats)
     SideEffect { lastChats = chats }
     val status by app.status.collectAsState()
-    val statuses by androidx.compose.runtime.remember(System.currentTimeMillis() / 3_600_000L) { app.repo.statuses() }.collectAsState(initial = emptyList())
+    val statuses by androidx.compose.runtime.remember(System.currentTimeMillis() / 3_600_000L) { app.repo.statuses() }.collectAsState(initial = lastStatuses)
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     val hiddenChats by app.repo.hiddenChats.collectAsState(initial = emptyList())
@@ -84,10 +86,12 @@ fun ChatsScreen(
     var topBarPx by remember { mutableIntStateOf(0) }
     val reloadEnabled by remember { derivedStateOf { headerFraction >= 0.99f } }
     val statusGroups = rememberStatusGroups(statuses)
+    val headerRead = remember { { headerFraction } }
+    SideEffect { lastStatuses = statuses }
     val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
     // Safety net: when the list has moved away from the top the strip must be closed, whatever the scroll events did.
     LaunchedEffect(Unit) {
-        snapshotFlow { chatListState.firstVisibleItemIndex > 0 && headerFraction > 0f }.collect { stuck ->
+        snapshotFlow { (chatListState.firstVisibleItemIndex > 0 || chatListState.firstVisibleItemScrollOffset > 0) && headerFraction > 0f }.collect { stuck ->
             if (stuck) androidx.compose.animation.core.animate(headerFraction, 0f, animationSpec = androidx.compose.animation.core.tween(180)) { v, _ -> headerFraction = v }
         }
     }
@@ -135,7 +139,7 @@ fun ChatsScreen(
             })
         }
         }
-        if (!hiddenOnly) StatusMorph(statusGroups, { headerFraction }, topBarPx, onOpen = onStatus, onCreate = { createStatus = true }, onHistory = { historyOpen = true })
+        if (!hiddenOnly) StatusMorph(statusGroups, headerRead, topBarPx, onOpen = onStatus, onCreate = { createStatus = true }, onHistory = { historyOpen = true }, modifier = Modifier.matchParentSize())
       }
         OutlinedTextField(
             value = query,
@@ -152,6 +156,7 @@ fun ChatsScreen(
         val expandConnection = remember(hiddenOnly, headerPx) {
             object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
                 var direction = 0f // last drag direction: > 0 opening, < 0 closing
+                var closing: kotlinx.coroutines.Job? = null // fold started by an upward flick
                 private fun move(dy: Float): Float {
                     val before = headerFraction
                     headerFraction = (headerFraction + dy / headerPx).coerceIn(0f, 1f)
@@ -160,8 +165,8 @@ fun ChatsScreen(
                 override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
                     if (refreshing) return available // reloading: the list stays put until it has finished
                     if (hiddenOnly || available.y == 0f) return androidx.compose.ui.geometry.Offset.Zero
-                    // A reload pull is in progress: let it shrink / cancel by itself, do not fold the strip under it.
-                    if (pullState.distanceFraction > 0f) return androidx.compose.ui.geometry.Offset.Zero
+                    if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) { closing?.cancel(); closing = null }
+                    if (closing?.isActive == true) return androidx.compose.ui.geometry.Offset.Zero // the flick is already folding it
                     direction = available.y
                     // Scrolling the list up: the open strip folds first, the list only moves afterwards.
                     return if (available.y < 0f && headerFraction > 0f) androidx.compose.ui.geometry.Offset(0f, move(available.y)) else androidx.compose.ui.geometry.Offset.Zero
@@ -173,11 +178,16 @@ fun ChatsScreen(
                 }
                 override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
                     if (refreshing) return available
-                    settle()
+                    if (!hiddenOnly && available.y < -FLICK_PX_PER_S && headerFraction > 0f) {
+                        // An upward flick always closes. Not awaited, so the list starts scrolling at once.
+                        closing = scope.launch {
+                            androidx.compose.animation.core.animate(headerFraction, 0f, animationSpec = androidx.compose.animation.core.tween(180)) { v, _ -> headerFraction = v }
+                        }
+                    } else settle()
                     return androidx.compose.ui.unit.Velocity.Zero
                 }
                 override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
-                    settle()
+                    if (closing?.isActive != true) settle()
                     return androidx.compose.ui.unit.Velocity.Zero
                 }
                 private suspend fun settle() {
@@ -190,7 +200,6 @@ fun ChatsScreen(
         }
         Box(
             Modifier.weight(1f).fillMaxWidth()
-                .nestedScroll(expandConnection)
                 .pullToRefresh(
                     state = pullState,
                     isRefreshing = refreshing,
@@ -203,7 +212,8 @@ fun ChatsScreen(
                             refreshing = false
                         }
                     },
-                ),
+                )
+                .nestedScroll(expandConnection),
         ) {
         when {
             list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -323,9 +333,9 @@ private val FULL_AVATAR = 52.dp
 private val SLOT_WIDTH = 64.dp
 
 /**
- * The status avatars as ONE row that morphs with the scroll: small, overlapping and seated in the middle of the top bar when
- * minimized; larger, spaced out, labelled and centered below the title when open. The same pictures move and grow (no
- * cross-fade); "My status" and the people beyond the first five slide in while it opens. Tapping only works when open.
+ * The status avatars, small and overlapping in the middle of the top bar when minimized, large and labelled below the title
+ * when open. Every avatar is laid out once at full size and only moved and scaled while drawing, along a straight line
+ * between its two places. So an animation frame recomposes nothing and nothing is squeezed or clipped on the way.
  */
 @Composable
 private fun StatusMorph(
@@ -335,80 +345,120 @@ private fun StatusMorph(
     onOpen: (String) -> Unit,
     onCreate: () -> Unit,
     onHistory: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     if (topBarPx == 0) return
     val primary = MaterialTheme.colorScheme.primary
     val outline = MaterialTheme.colorScheme.outlineVariant
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val f = fraction().coerceIn(0f, 1f)
-    val open = f > 0.9f
+    val open by remember(fraction) { derivedStateOf { fraction() > 0.9f } }
     val mine = groups.mine
     val others = groups.others
-    val miniPx = with(density) { MINI_AVATAR.toPx() }
-    val y = androidx.compose.ui.util.lerp((topBarPx - miniPx) / 2f, topBarPx + with(density) { 8.dp.toPx() }, f)
-    val avatar = androidx.compose.ui.unit.lerp(MINI_AVATAR, FULL_AVATAR, f)
-    val slot = androidx.compose.ui.unit.lerp(MINI_AVATAR, SLOT_WIDTH, f)
-    val gap = androidx.compose.ui.unit.lerp((-9).dp, 12.dp, f)
-    val ringSeen = androidx.compose.ui.unit.lerp(1.dp, 1.dp, f)
-    val ringUnseen = androidx.compose.ui.unit.lerp(2.dp, 3.dp, f)
-    val pad = androidx.compose.ui.unit.lerp(2.dp, 5.dp, f)
     var menu by remember { mutableStateOf(false) }
-    // Minimized: centered in the top bar. Open: at the left, like WhatsApp (the bias slides it over while it opens).
-    BoxWithConstraints(Modifier.fillMaxWidth().offset { androidx.compose.ui.unit.IntOffset(0, y.roundToInt()) }) {
-        Row(
-            Modifier.align(androidx.compose.ui.BiasAlignment(androidx.compose.ui.util.lerp(0f, -1f, f), -1f))
-                .padding(start = 12.dp * f)
-                .widthIn(max = (maxWidth - 12.dp * f).coerceAtLeast(0.dp))
-                .horizontalScroll(rememberScrollState(), enabled = open),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalAlignment = Alignment.Top,
+    var scroll by remember { mutableFloatStateOf(0f) }
+
+    BoxWithConstraints(modifier) {
+        val width = constraints.maxWidth.toFloat()
+        fun px(dp: androidx.compose.ui.unit.Dp) = with(density) { dp.toPx() }
+        val mini = px(MINI_AVATAR)
+        val full = px(FULL_AVATAR)
+        val miniStep = mini - px(9.dp)
+        val inMiniRow = others.size.coerceAtMost(5)
+        val miniFirstX = (width - mini - (inMiniRow - 1).coerceAtLeast(0) * miniStep) / 2f + mini / 2f
+        val miniY = topBarPx / 2f
+        val openY = topBarPx + px(8.dp) + full / 2f
+        val myX = px(12.dp) + px(SLOT_WIDTH) / 2f
+        val dividerX = px(12.dp) + px(SLOT_WIDTH) + px(12.dp)
+        val firstOtherX = dividerX + px(1.dp) + px(12.dp) + px(SLOT_WIDTH) / 2f
+        val otherStep = px(SLOT_WIDTH) + px(12.dp)
+        val content = if (others.isEmpty()) width else firstOtherX + (others.size - 1) * otherStep + px(SLOT_WIDTH) / 2f + px(12.dp)
+        val maxScroll = (content - width).coerceAtLeast(0f)
+        val scrolling = androidx.compose.foundation.gestures.rememberScrollableState { delta ->
+            val before = scroll.coerceAtMost(maxScroll)
+            scroll = (before - delta).coerceIn(0f, maxScroll)
+            before - scroll
+        }
+
+        // Places a full-size item (avatar centre at SLOT_WIDTH/2, FULL_AVATAR/2) for the current fraction.
+        fun Modifier.travel(miniX: Float, openX: Float, fade: (Float) -> Float) =
+            wrapContentSize(Alignment.TopStart, unbounded = true).graphicsLayer {
+                val f = fraction().coerceIn(0f, 1f)
+                val scale = androidx.compose.ui.util.lerp(mini / full, 1f, f)
+                val x = androidx.compose.ui.util.lerp(miniX, openX - scroll.coerceAtMost(maxScroll), f)
+                val y = androidx.compose.ui.util.lerp(miniY, openY, f)
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                scaleX = scale
+                scaleY = scale
+                translationX = x - scale * SLOT_WIDTH.toPx() / 2f
+                translationY = y - scale * FULL_AVATAR.toPx() / 2f
+                alpha = fade(f)
+            }
+        // "My status" and the divider are not in the minimized row: they fade in late, clear of the title.
+        val late: (Float) -> Float = { ((it - 0.6f) / 0.4f).coerceIn(0f, 1f) }
+
+        Box(
+            Modifier.fillMaxSize().scrollable(
+                state = scrolling,
+                orientation = androidx.compose.foundation.gestures.Orientation.Horizontal,
+                enabled = open,
+            ),
         ) {
-            if (f > 0.02f) { // My status: only exists while the strip is opening / open
-                Box(Modifier.width(SLOT_WIDTH * f).graphicsLayer { alpha = f }.clipToBounds()) {
-                    Column(Modifier.requiredWidth(SLOT_WIDTH).clickable(enabled = open) { menu = true }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(avatar)) {
-                            Box(
-                                Modifier.fillMaxSize()
-                                    .border(if (mine.isNotEmpty()) 2.dp else 1.dp, if (mine.isNotEmpty()) primary else outline, CircleShape)
-                                    .padding(pad),
-                            ) { Avatar(mine.lastOrNull()?.senderId ?: "me", "You", Modifier.fillMaxSize()) }
-                            Box(Modifier.align(Alignment.BottomEnd).size(20.dp).clip(CircleShape).background(primary), contentAlignment = Alignment.Center) {
-                                Text("+", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                        Text("My status", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 4.dp).graphicsLayer { alpha = f * f })
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Add status") }, onClick = { menu = false; onCreate() })
-                        DropdownMenuItem(
-                            text = { Text("View status") },
-                            enabled = mine.isNotEmpty(), // greyed out when there is nothing to view
-                            onClick = { menu = false; onOpen(mine.last().senderId) },
-                        )
-                        DropdownMenuItem(text = { Text("Status history") }, onClick = { menu = false; onHistory() })
+            Column(
+                Modifier.travel(miniFirstX, myX, late).width(SLOT_WIDTH).clickable(enabled = open) { menu = true },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.size(FULL_AVATAR)) {
+                    Box(
+                        Modifier.fillMaxSize()
+                            .border(if (mine.isNotEmpty()) 2.dp else 1.dp, if (mine.isNotEmpty()) primary else outline, CircleShape)
+                            .padding(5.dp),
+                    ) { Avatar(mine.lastOrNull()?.senderId ?: "me", "You", Modifier.fillMaxSize()) }
+                    Box(Modifier.align(Alignment.BottomEnd).size(20.dp).clip(CircleShape).background(primary), contentAlignment = Alignment.Center) {
+                        Text("+", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
                     }
                 }
-                if (others.isNotEmpty()) Box(Modifier.padding(top = 0.dp).height(avatar).width(1.dp).graphicsLayer { alpha = f }.background(outline))
+                Text("My status", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Add status") }, onClick = { menu = false; onCreate() })
+                    DropdownMenuItem(
+                        text = { Text("View status") },
+                        enabled = mine.isNotEmpty(), // greyed out when there is nothing to view
+                        onClick = { menu = false; onOpen(mine.last().senderId) },
+                    )
+                    DropdownMenuItem(text = { Text("Status history") }, onClick = { menu = false; onHistory() })
+                }
+            }
+            if (others.isNotEmpty()) {
+                Box(
+                    Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                        .graphicsLayer {
+                            val f = fraction().coerceIn(0f, 1f)
+                            translationX = dividerX - scroll.coerceAtMost(maxScroll)
+                            translationY = androidx.compose.ui.util.lerp(miniY, openY, f) - full / 2f
+                            alpha = late(f)
+                        }
+                        .height(FULL_AVATAR).width(1.dp).background(outline),
+                )
             }
             others.forEachIndexed { i, e ->
-                val extra = i >= 5 // beyond the five in the minimized row: they slide in
-                val unseen = e.value.any { !it.incomingRead }
-                val newest = e.value.maxByOrNull { it.timestamp }!!
-                val name = newest.senderName.ifBlank { newest.senderId.substringBefore('@') }
-                val width = if (extra) SLOT_WIDTH * f else slot
-                Box(Modifier.width(width).graphicsLayer { alpha = if (extra) f else 1f }.clipToBounds()) {
+                key(e.key) {
+                    val extra = i >= 5 // beyond the five in the minimized row: they fade in
+                    val unseen = e.value.any { !it.incomingRead }
+                    val newest = e.value.maxByOrNull { it.timestamp }!!
+                    val name = newest.senderName.ifBlank { newest.senderId.substringBefore('@') }
                     Column(
-                        Modifier.requiredWidth(if (extra) SLOT_WIDTH else slot).clickable(enabled = open) { onOpen(newest.senderId) },
+                        Modifier.travel(miniFirstX + i.coerceAtMost(4) * miniStep, firstOtherX + i * otherStep) { f -> if (extra) late(f) else 1f }
+                            .width(SLOT_WIDTH),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
-                            Modifier.size(avatar).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
-                                .border(if (unseen) ringUnseen else ringSeen, if (unseen) primary else outline, CircleShape)
-                                .padding(pad),
+                            Modifier.size(FULL_AVATAR).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
+                                .clickable(enabled = open) { onOpen(newest.senderId) }
+                                .border(if (unseen) 3.dp else 1.dp, if (unseen) primary else outline, CircleShape)
+                                .padding(5.dp),
                         ) { Avatar(newest.senderId, name, Modifier.fillMaxSize()) }
                         Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 4.dp).graphicsLayer { alpha = f * f })
+                            modifier = Modifier.padding(top = 4.dp).graphicsLayer { val f = fraction(); alpha = f * f })
                     }
                 }
             }
@@ -417,6 +467,7 @@ private fun StatusMorph(
 }
 
 private val STRIP_HEIGHT = 96.dp
+private const val FLICK_PX_PER_S = 200f
 
 @Composable
 private fun EmptyState(text: String) {
