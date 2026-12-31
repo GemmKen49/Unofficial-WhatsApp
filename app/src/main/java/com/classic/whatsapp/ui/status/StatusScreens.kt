@@ -318,15 +318,6 @@ fun StatusViewerScreen(senderId: String, onBack: () -> Unit) {
 
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (timed) {
-                    val still = held || ended || !foreground || reply.isNotBlank() || viewersOpen
-                    Icon(
-                        painterResource(if (still) R.drawable.ic_pause else R.drawable.ic_play),
-                        contentDescription = if (still) "Paused" else "Playing",
-                        tint = Color.White,
-                        modifier = Modifier.padding(end = 4.dp).size(12.dp),
-                    )
-                }
                 items.indices.forEach { n ->
                     // The current status fills like a progress bar while a video / voice status plays.
                     val fraction = when {
@@ -351,6 +342,15 @@ fun StatusViewerScreen(senderId: String, onBack: () -> Unit) {
                 if (m.kind == "video" || m.kind == "audio") {
                     val totalSecs = if (totalMs > 0) (totalMs / 1000).toInt() else m.durationSecs
                     if (totalSecs > 0) {
+                        if (timed) {
+                            val still = held || ended || !foreground || reply.isNotBlank() || viewersOpen
+                            Icon(
+                                painterResource(if (still) R.drawable.ic_pause else R.drawable.ic_play),
+                                contentDescription = if (still) "Paused" else "Playing",
+                                tint = Color.White,
+                                modifier = Modifier.padding(end = 4.dp).size(14.dp),
+                            )
+                        }
                         Text(
                             (if (timed) formatDuration((progressMs / 1000).toInt()) + " / " else "") + formatDuration(totalSecs),
                             color = Color.White,

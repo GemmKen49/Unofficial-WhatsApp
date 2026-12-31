@@ -362,7 +362,7 @@ private fun MainScaffold() {
                 nav.navigate("chat/${Uri.encode(id)}")
             }
         },
-        onInfo = { id -> nav.navigate("contact/${Uri.encode(id)}") },
+        onInfo = { id -> nav.navigate((if (id.endsWith("@g.us")) "group/" else "contact/") + Uri.encode(id)) },
     )
 }
 

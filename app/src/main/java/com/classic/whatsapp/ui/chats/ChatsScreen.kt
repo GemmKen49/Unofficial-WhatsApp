@@ -258,7 +258,6 @@ fun ChatsScreen(
                                 when {
                                     selecting -> selectedChats = if (c.chatId in selectedChats) selectedChats - c.chatId else selectedChats + c.chatId
                                     c.chatId.endsWith("@newsletter") -> onOpen(c.chatId)
-                                    c.isGroup -> onOpenGroup(c.chatId)
                                     else -> com.classic.whatsapp.ui.PersonCard.show(c.chatId, c.displayTitle)
                                 }
                             },

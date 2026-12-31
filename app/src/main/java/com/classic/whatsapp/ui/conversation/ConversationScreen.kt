@@ -466,7 +466,7 @@ fun ConversationScreen(
                     Avatar(
                         chatId, title,
                         Modifier.padding(end = 10.dp).size(36.dp)
-                            .then(if (personal) Modifier.clickable { com.classic.whatsapp.ui.PersonCard.show(chatId, title) } else Modifier),
+                            .then(if (!isChannel) Modifier.clickable { com.classic.whatsapp.ui.PersonCard.show(chatId, title) } else Modifier),
                         MaterialTheme.typography.titleSmall,
                     )
                     Column {
@@ -548,14 +548,16 @@ fun ConversationScreen(
             )
         }
         if (!searching) {
-            PinBanner(pinnedMessages, pinIdx) {
-                val target = pinnedMessages.getOrNull(pinIdx.mod(pinnedMessages.size.coerceAtLeast(1)))
-                pinIdx++
-                val idx = messages.indexOfFirst { it.messageId == target?.messageId }
+            fun jumpToPin(target: MessageEntity) {
+                val idx = messages.indexOfFirst { it.messageId == target.messageId }
                 if (idx >= 0) {
-                    flashId = target?.messageId
+                    flashId = target.messageId
                     scope.launch { listState.animateScrollToItem(messages.lastIndex - idx) }
                 }
+            }
+            PinBanner(pinnedMessages, pinIdx, onPick = ::jumpToPin) {
+                pinnedMessages.getOrNull(pinIdx.mod(pinnedMessages.size.coerceAtLeast(1)))?.let { jumpToPin(it) }
+                pinIdx++
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { listBounds = it.boundsInWindow() }) {
@@ -645,6 +647,20 @@ fun ConversationScreen(
               }
             }
         }
+        // The day of the oldest message on screen stays at the top. Hidden while that day's own divider is in view there.
+        val stickyDay by remember(chatId) {
+            derivedStateOf {
+                val info = listState.layoutInfo
+                val top = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf null
+                val index = messages.lastIndex - top.index
+                val m = messages.getOrNull(index) ?: return@derivedStateOf null
+                val older = messages.getOrNull(index - 1)
+                val ownDividerShows = (older == null || !sameDay(older.timestamp, m.timestamp)) &&
+                    info.viewportEndOffset - (top.offset + top.size) >= 0
+                if (ownDividerShows) null else dayLabel(m.timestamp)
+            }
+        }
+        stickyDay?.let { Box(Modifier.align(Alignment.TopCenter)) { DayDivider(it) } }
         if (showJump) {
             SmallFloatingActionButton(
                 onClick = { scope.launch { listState.animateScrollToItem(0) } },

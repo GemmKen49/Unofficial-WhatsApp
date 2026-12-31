@@ -96,7 +96,7 @@ fun Avatar(
 /** What a person without a profile picture looks like, everywhere. Fills its parent. */
 @Composable
 fun PersonPlaceholder() {
-    Box(Modifier.fillMaxSize().background(Color(0xFF103529)), contentAlignment = Alignment.Center) {
-        Icon(painterResource(R.drawable.ic_person), contentDescription = null, tint = Color(0xFF25D366), modifier = Modifier.fillMaxSize(0.66f))
+    Box(Modifier.fillMaxSize().background(Color(0xFF6E7377)), contentAlignment = Alignment.Center) {
+        Icon(painterResource(R.drawable.ic_person), contentDescription = null, tint = Color(0xFFDADDE0), modifier = Modifier.fillMaxSize(0.66f))
     }
 }
