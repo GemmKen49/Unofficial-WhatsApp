@@ -75,18 +75,25 @@ object LinkPreviews {
 object Reactions {
     const val ME = "me"
 
-    fun parse(s: String): List<Pair<String, String>> =
-        s.lineSequence().filter { it.isNotBlank() }.mapNotNull { l ->
+    private val DEVICE_SUFFIX = Regex(":\\d+@")
+
+    fun parse(s: String): List<Pair<String, String>> {
+        val all = s.lineSequence().filter { it.isNotBlank() }.mapNotNull { l ->
             val i = l.indexOf('\t')
-            if (i <= 0) null else l.substring(0, i) to l.substring(i + 1)
+            if (i <= 0) null else l.substring(0, i).replace(DEVICE_SUFFIX, "@") to l.substring(i + 1)
         }.toList()
+        // "*N" lines are channel counts and repeat on purpose; a person only has their latest reaction.
+        val latest = all.filter { !it.first.startsWith("*") }.associate { it }
+        return all.filter { it.first.startsWith("*") } + latest.toList()
+    }
 
     fun encode(list: List<Pair<String, String>>): String = list.joinToString("\n") { "${it.first}\t${it.second}" }
 
     /** Sets (or with an empty [emoji], removes) the reaction of [who]. */
     fun with(s: String, who: String, emoji: String): String {
-        val rest = parse(s).filter { it.first != who }
-        return encode(if (emoji.isBlank()) rest else rest + (who to emoji))
+        val person = who.replace(DEVICE_SUFFIX, "@")
+        val rest = parse(s).filter { it.first != person }
+        return encode(if (emoji.isBlank()) rest else rest + (person to emoji))
     }
 
     fun mine(s: String): String = parse(s).firstOrNull { it.first == ME }?.second.orEmpty()

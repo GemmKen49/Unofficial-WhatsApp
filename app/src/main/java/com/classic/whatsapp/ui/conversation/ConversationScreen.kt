@@ -948,9 +948,19 @@ fun ConversationScreen(
             m,
             isGroup = chat?.isGroup == true,
             nameOf = { jid -> mentionNames[userOf(jid)] ?: userOf(jid) },
+            // The live row, so a reaction that arrives while the page is open shows up.
+            reactions = messages.firstOrNull { it.messageId == m.messageId }?.reactions ?: m.reactions,
+            // Drawn after the page, so the list opens on top of it.
+            onReactions = { reactionsFor = messages.firstOrNull { it.messageId == m.messageId } ?: m },
             onDismiss = { infoFor = null },
         )
     }
+
+    // Names by user id and by number: a reaction may arrive under either.
+    val reactorNames = remember(mentionNames, members) {
+        mentionNames + members.filter { it.phone.isNotBlank() }.mapNotNull { mem -> mentionNames[userOf(mem.jid)]?.let { mem.phone to it } }
+    }
+    reactionsFor?.let { m -> ReactionsDialog(m.reactions, onDismiss = { reactionsFor = null }, names = reactorNames) }
 
     if (showStickers) {
         StickerPickerDialog(
@@ -968,8 +978,6 @@ fun ConversationScreen(
             onDismiss = { emojiFor = null },
         )
     }
-    reactionsFor?.let { m -> ReactionsDialog(m.reactions, onDismiss = { reactionsFor = null }) }
-
     if (showPoll) {
         CreatePollDialog(
             onDismiss = { showPoll = false },

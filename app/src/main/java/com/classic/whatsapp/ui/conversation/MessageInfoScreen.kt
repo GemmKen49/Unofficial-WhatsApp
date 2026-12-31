@@ -34,7 +34,14 @@ private fun Ticks(read: Boolean) = Icon(
 
 /** Groups: "Read by" and "Delivered to", both collapsed at first. Personal chats: the two times. */
 @Composable
-internal fun MessageInfoScreen(m: MessageEntity, isGroup: Boolean, nameOf: (String) -> String, onDismiss: () -> Unit) {
+internal fun MessageInfoScreen(
+    m: MessageEntity,
+    isGroup: Boolean,
+    nameOf: (String) -> String,
+    reactions: String,
+    onReactions: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val repo = (LocalContext.current.applicationContext as ClassicApp).repo
     val receipts by produceState(emptyList<ReceiptEntity>(), m.messageId) { value = repo.receiptsOf(m.messageId) }
     val read = receipts.filter { it.readAt > 0 }.sortedByDescending { it.readAt }
@@ -45,7 +52,7 @@ internal fun MessageInfoScreen(m: MessageEntity, isGroup: Boolean, nameOf: (Stri
     InfoScreen("Message info", onDismiss) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
-                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.CenterEnd) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.End) {
                     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.widthIn(max = 300.dp)) {
                         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.End) {
                             Text(m.text.ifBlank { m.kind.replaceFirstChar { it.uppercase() } }, maxLines = 8, overflow = TextOverflow.Ellipsis)
@@ -55,6 +62,7 @@ internal fun MessageInfoScreen(m: MessageEntity, isGroup: Boolean, nameOf: (Stri
                             }
                         }
                     }
+                    ReactionPill(reactions, Modifier.padding(top = 4.dp, end = 8.dp), onClick = onReactions)
                 }
                 HorizontalDivider()
             }

@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.classic.whatsapp.ClassicApp
 import com.classic.whatsapp.data.Reactions
+import com.classic.whatsapp.ui.Avatar
 
 /** Emojis offered by the reaction picker (WhatsApp accepts any emoji as a reaction). */
 private val EMOJIS: List<String> = (
@@ -100,8 +101,10 @@ internal fun EmojiPickerDialog(current: String, onPick: (String) -> Unit, onDism
  * the list shows amounts instead of names.
  */
 @Composable
-internal fun ReactionsDialog(reactions: String, onDismiss: () -> Unit) {
-    val repo = (LocalContext.current.applicationContext as ClassicApp).repo
+internal fun ReactionsDialog(reactions: String, onDismiss: () -> Unit, names: Map<String, String> = emptyMap()) {
+    val app = LocalContext.current.applicationContext as ClassicApp
+    val repo = app.repo
+    val ownJid by produceState("") { value = app.avatars.normalize(runCatching { app.messaging.ownJid() }.getOrDefault("")) }
     val entries = Reactions.parse(reactions)
     val summary = Reactions.summary(reactions)
     var selected by remember { mutableStateOf<String?>(null) }
@@ -123,11 +126,15 @@ internal fun ReactionsDialog(reactions: String, onDismiss: () -> Unit) {
                 LazyColumn(Modifier.padding(top = 8.dp).heightIn(max = 320.dp)) {
                     items(named.size) { i ->
                         val (who, emoji) = named[i]
-                        val name by produceState(if (who == Reactions.ME) "You" else who.substringBefore('@'), who) {
-                            value = if (who == Reactions.ME) "You" else repo.title(who)
+                        val person by produceState((if (who == Reactions.ME) "You" else "…") to "", who, names) {
+                            value = if (who == Reactions.ME) "You" to "" else repo.reactor(who, names)
                         }
                         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            Avatar(if (who == Reactions.ME) ownJid.ifBlank { "me" } else who, person.first, Modifier.padding(end = 12.dp).size(40.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(person.first, style = MaterialTheme.typography.bodyLarge)
+                                if (person.second.isNotBlank()) Text(person.second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             Text(emoji, style = MaterialTheme.typography.titleLarge)
                         }
                     }

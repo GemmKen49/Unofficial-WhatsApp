@@ -823,6 +823,24 @@ if (m.mentions.isNotBlank() && !m.forwarded) {
 
     fun clearCommunityData() = communityCache.clear()
 
+    /**
+     * Name and "+number" (blank when hidden or already the name) of someone who reacted. [known] maps a user id or number
+     * to the names seen in the chat.
+     */
+    suspend fun reactor(jid: String, known: Map<String, String>): Pair<String, String> {
+        val user = jid.substringBefore('@')
+        val phone = if (jid.endsWith("@s.whatsapp.net")) user
+        else runCatching { client.phoneForLid(jid) }.getOrDefault("").filter { it.isDigit() }
+        val ids = listOfNotNull(if (phone.isBlank()) null else "$phone@s.whatsapp.net", jid)
+        fun String?.real() = this?.takeIf { t -> t.isNotBlank() && t.any { it.isLetter() } }
+        val name = ids.firstNotNullOfOrNull { dao.contactName(it)?.takeIf { n -> n.isNotBlank() } }
+            ?: ids.firstNotNullOfOrNull { dao.getChat(it)?.displayTitle.real() }
+            ?: known[user].real()
+            ?: known[phone].real()
+        val number = if (phone.isBlank()) "" else "+$phone"
+        return if (name != null) name to number else number.ifBlank { "Unknown member" } to ""
+    }
+
     /** Message counts and media size per chat, grouped as the Storage screen shows them. */
     suspend fun storageStats(): StorageStats = withContext(Dispatchers.IO) {
         val titles = dao.allChats().associate { it.chatId to it.displayTitle.ifBlank { it.chatId.substringBefore('@') } }
