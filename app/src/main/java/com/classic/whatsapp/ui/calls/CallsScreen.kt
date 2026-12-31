@@ -2,6 +2,7 @@ package com.classic.whatsapp.ui.calls
 
 import android.text.format.DateUtils
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -119,6 +120,10 @@ private fun CallRow(row: CallLogEntity, onCall: (Boolean) -> Unit) {
     val direction = if (row.incoming) "Incoming" else "Outgoing"
     val kind = (if (row.isGroup) "Group " else "") + (if (row.isVideo) "video" else "voice")
     Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        com.classic.whatsapp.ui.Avatar(
+            row.peerId, shownName,
+            Modifier.padding(end = 12.dp).size(40.dp).clickable { com.classic.whatsapp.ui.PersonCard.show(row.peerId, shownName) },
+        )
         Column(Modifier.weight(1f)) {
             Text(
                 shownName,

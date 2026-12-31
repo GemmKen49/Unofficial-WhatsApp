@@ -257,6 +257,14 @@ fun ConversationScreen(
     }
     var lastNewestId by remember(chatId) { mutableStateOf<String?>(null) }
     val newest = messages.lastOrNull()
+    // Set while a scroll to the newest message is unfinished: a further message cancels the animation half way, and the
+    // position alone would then look as if the reader had scrolled up. Only the reader's own drag clears it early.
+    var catchingUp by remember(chatId) { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect {
+            if (it is androidx.compose.foundation.interaction.DragInteraction.Start) catchingUp = false
+        }
+    }
     LaunchedEffect(newest?.messageId) {
         val n = newest ?: return@LaunchedEffect
         val prev = lastNewestId
@@ -266,7 +274,11 @@ fun ConversationScreen(
         val rekeyed = prevIdx < 0 // e.g. a pending message got its real id: not a new message
         val added = if (rekeyed) 0 else messages.lastIndex - prevIdx
         val atBottom = listState.firstVisibleItemIndex <= added // the old newest message has moved down by `added`
-        if (atBottom || (!rekeyed && n.fromMe)) listState.animateScrollToItem(0)
+        if (atBottom || catchingUp || (!rekeyed && n.fromMe)) {
+            catchingUp = true
+            listState.animateScrollToItem(0)
+            catchingUp = false
+        }
     }
 
     // "N unread messages" divider: remember where the unread ones started before they are marked read.
@@ -614,6 +626,7 @@ fun ConversationScreen(
                         },
                         highlighted = m.messageId == currentHit?.messageId || m.messageId == menuFor?.first?.messageId || m.messageId == flashId || (flashAlbum != null && m.albumId == flashAlbum),
                         mentionNames = mentionNames,
+                        pillBelow = !readerStacks[m.messageId].isNullOrEmpty(),
                         showAvatar = chat?.isGroup == true && !m.fromMe && m.messageId in chainStarts,
                         showSender = m.messageId in chainStarts,
                         onReplyClick = {
@@ -643,9 +656,14 @@ fun ConversationScreen(
                 // Group: each member's marker under the last message of mine they read. It sits OUTSIDE the swipe box
                 // (a box stacks its children, which put the markers on top of the bubble).
                 readerStacks[m.messageId]?.let { readers ->
-                    ReaderStack(readers) { jid ->
-                        cleanName(messages.firstOrNull { it.senderId == jid && it.senderName.isNotBlank() }?.senderName.orEmpty()).ifBlank { userOf(jid) }
-                    }
+                    ReaderStack(
+                        readers,
+                        nameOf = { jid ->
+                            cleanName(messages.firstOrNull { it.senderId == jid && it.senderName.isNotBlank() }?.senderName.orEmpty()).ifBlank { userOf(jid) }
+                        },
+                        reactions = if (m.kind == "deleted") "" else m.reactions,
+                        onReactions = { reactionsFor = m },
+                    )
                 }
               }
             }
@@ -1143,6 +1161,8 @@ private fun Bubble(
     onPlay: () -> Unit,
     onSender: () -> Unit,
     onSenderPicture: () -> Unit,
+    /** True when the row under the bubble draws the reaction pill instead. */
+    pillBelow: Boolean = false,
     onMention: (String) -> Unit,
     highlighted: Boolean = false,
     showAvatar: Boolean = false,
@@ -1154,7 +1174,7 @@ private fun Bubble(
 ) {
     val bubbleCtx = LocalContext.current
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val hasReactions = m.reactions.isNotBlank() && m.kind != "deleted"
+    val hasReactions = m.reactions.isNotBlank() && m.kind != "deleted" && !pillBelow
     Row(
         // The whole row is the touch target (like WhatsApp), not just the bubble.
         Modifier.fillMaxWidth()
