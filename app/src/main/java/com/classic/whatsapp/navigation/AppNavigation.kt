@@ -353,6 +353,17 @@ private fun MainScaffold() {
             }
         }
     }
+
+    com.classic.whatsapp.ui.PersonCardHost(
+        onMessage = { id ->
+            // Already in that chat (picture in its header): closing the popup is enough.
+            val here = nav.currentBackStackEntry
+            if (here?.destination?.route != CHAT || Uri.decode(here.arguments?.getString("id").orEmpty()) != id) {
+                nav.navigate("chat/${Uri.encode(id)}")
+            }
+        },
+        onInfo = { id -> nav.navigate("contact/${Uri.encode(id)}") },
+    )
 }
 
 /** A full screen without the navigation bar: kept clear of the system bars. */

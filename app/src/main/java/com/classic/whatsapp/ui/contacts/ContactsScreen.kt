@@ -61,7 +61,7 @@ fun ContactsScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit, onOpenInfo:
                         .padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Avatar(c.jid, c.name, Modifier.padding(end = 12.dp).size(44.dp).clickable { onOpenInfo(c.jid) })
+                    Avatar(c.jid, c.name, Modifier.padding(end = 12.dp).size(44.dp).clickable { com.classic.whatsapp.ui.PersonCard.show(c.jid, c.name) })
                     Column(Modifier.weight(1f)) {
                         Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("+${c.number}", style = MaterialTheme.typography.bodySmall)

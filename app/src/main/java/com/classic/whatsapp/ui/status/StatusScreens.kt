@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -80,6 +81,7 @@ fun StatusViewerScreen(senderId: String, onBack: () -> Unit) {
     var totalMs by remember { mutableLongStateOf(0L) }
     var ended by remember { mutableStateOf(false) }
     var replayTick by remember { mutableIntStateOf(0) }
+    var held by remember { mutableStateOf(false) } // finger resting on the status: playback waits
     val foreground by repo.foreground.collectAsState()
 
     val list = all
@@ -175,8 +177,8 @@ fun StatusViewerScreen(senderId: String, onBack: () -> Unit) {
             Box(
                 Modifier.weight(1f).fillMaxWidth()
                     .pointerInput(m.messageId, replyVisible, expanded) {
-                        // Strict tap only: a swipe, a hold or a multi-finger touch never navigates.
-                        awaitStrictTap { offset ->
+                        // Strict tap only: a swipe, a hold or a multi-finger touch never navigates. Holding pauses.
+                        awaitStrictTap(onHold = { held = it }) { offset ->
                             when {
                                 // Closed only by swiping down; taps must not navigate away meanwhile.
                                 expanded || replyVisible -> Unit
@@ -197,7 +199,7 @@ fun StatusViewerScreen(senderId: String, onBack: () -> Unit) {
                         key(m.messageId) {
                             VideoStatus(
                                 m.mediaPath,
-                                paused = !foreground || reply.isNotBlank() || viewersOpen,
+                                paused = !foreground || reply.isNotBlank() || viewersOpen || held,
                                 replayTick = replayTick,
                                 onProgress = { pos, total -> progressMs = pos; totalMs = total },
                                 onEnded = { ended = it },
@@ -213,7 +215,7 @@ fun StatusViewerScreen(senderId: String, onBack: () -> Unit) {
                             key(m.messageId) {
                             VideoStatus(
                                 m.mediaPath,
-                                paused = !foreground || reply.isNotBlank() || viewersOpen,
+                                paused = !foreground || reply.isNotBlank() || viewersOpen || held,
                                 replayTick = replayTick,
                                 onProgress = { pos, total -> progressMs = pos; totalMs = total },
                                 onEnded = { ended = it },
@@ -315,7 +317,16 @@ fun StatusViewerScreen(senderId: String, onBack: () -> Unit) {
         }
 
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp)) {
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (timed) {
+                    val still = held || ended || !foreground || reply.isNotBlank() || viewersOpen
+                    Icon(
+                        painterResource(if (still) R.drawable.ic_pause else R.drawable.ic_play),
+                        contentDescription = if (still) "Paused" else "Playing",
+                        tint = Color.White,
+                        modifier = Modifier.padding(end = 4.dp).size(12.dp),
+                    )
+                }
                 items.indices.forEach { n ->
                     // The current status fills like a progress bar while a video / voice status plays.
                     val fraction = when {
@@ -393,6 +404,7 @@ private fun VideoStatus(
     LaunchedEffect(exo, replayTick) {
         if (replayTick > 0) {
             exo.seekTo(0)
+            if (exo.playbackState == Player.STATE_IDLE) exo.prepare() // it stopped on an error
             exo.playWhenReady = !paused
             exo.play()
         }
@@ -414,25 +426,37 @@ private fun VideoStatus(
 
 
 /**
- * Calls [onTap] only for a proper tap: one finger, released within the long-press timeout and
- * without ever moving past the touch slop. detectTapGestures also reports a slow or short drag
- * that ends inside the view as a tap, which made swipes advance the status.
+ * Calls [onTap] only for a proper tap: one finger, released within the long-press timeout, without moving past the touch
+ * slop, and not already taken by something on top (the replay button, a link). A finger that stays put longer is a hold:
+ * [onHold] is true until it lifts.
  */
-private suspend fun PointerInputScope.awaitStrictTap(onTap: (Offset) -> Unit) {
+private suspend fun PointerInputScope.awaitStrictTap(onHold: (Boolean) -> Unit, onTap: (Offset) -> Unit) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        if (down.isConsumed) return@awaitEachGesture
         val slop = viewConfiguration.touchSlop
         var isTap = true
+        var lifted = false
         withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
             while (true) {
                 val event = awaitPointerEvent()
                 if (event.changes.size > 1) isTap = false
-                val change = event.changes.firstOrNull { it.id == down.id } ?: run { isTap = false; return@withTimeoutOrNull }
-                if ((change.position - down.position).getDistance() > slop) isTap = false
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change == null) { isTap = false; lifted = true; return@withTimeoutOrNull }
+                if (change.isConsumed || (change.position - down.position).getDistance() > slop) isTap = false
                 if (!change.pressed) {
+                    lifted = true
                     if (isTap) onTap(down.position)
                     return@withTimeoutOrNull
                 }
+            }
+        }
+        if (!lifted && isTap) {
+            onHold(true)
+            try {
+                while (awaitPointerEvent().changes.any { it.id == down.id && it.pressed }) Unit
+            } finally {
+                onHold(false)
             }
         }
     }

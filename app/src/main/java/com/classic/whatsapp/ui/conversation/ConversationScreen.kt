@@ -463,7 +463,12 @@ fun ConversationScreen(
                     Modifier.weight(1f).clickable(enabled = !isChannel) { if (personal) onOpenInfo(chatId) else onOpenGroup(chatId) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Avatar(chatId, title, Modifier.padding(end = 10.dp).size(36.dp), MaterialTheme.typography.titleSmall)
+                    Avatar(
+                        chatId, title,
+                        Modifier.padding(end = 10.dp).size(36.dp)
+                            .then(if (personal) Modifier.clickable { com.classic.whatsapp.ui.PersonCard.show(chatId, title) } else Modifier),
+                        MaterialTheme.typography.titleSmall,
+                    )
                     Column {
                         Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         typingMap[chatId]?.let { t ->
@@ -599,6 +604,9 @@ fun ConversationScreen(
                         },
                         onPlay = { playAudio(m) },
                         onSender = { onOpenInfo(m.senderId) },
+                        onSenderPicture = {
+                            com.classic.whatsapp.ui.PersonCard.show(m.senderId, cleanName(m.senderName).ifBlank { m.senderId.substringBefore('@') })
+                        },
                         highlighted = m.messageId == currentHit?.messageId || m.messageId == menuFor?.first?.messageId || m.messageId == flashId || (flashAlbum != null && m.albumId == flashAlbum),
                         mentionNames = mentionNames,
                         showAvatar = chat?.isGroup == true && !m.fromMe && m.messageId in chainStarts,
@@ -916,47 +924,11 @@ fun ConversationScreen(
         )
     }
     infoFor?.let { m ->
-        val fmt = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT) }
-        fun at(ms: Long) = if (ms > 0) fmt.format(java.util.Date(ms)) else "—"
-        AlertDialog(
-            onDismissRequest = { infoFor = null },
-            title = { Text("Message info") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(m.text.ifBlank { "(no text)" }, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                    Text("Sent: ${at(m.timestamp)}")
-                    Text("Delivered: ${at(m.deliveredAt)}")
-                    Text("Read: ${at(m.readAt)}")
-                    if (chat?.isGroup == true && m.fromMe) {
-                        val receipts by produceState(emptyList<com.classic.whatsapp.data.ReceiptEntity>(), m.messageId) { value = repo.receiptsOf(m.messageId) }
-                        fun nameOf(jid: String) = mentionNames[userOf(jid)] ?: userOf(jid)
-                        val read = receipts.filter { it.readAt > 0 }.sortedByDescending { it.readAt }
-                        val delivered = receipts.filter { it.readAt == 0L && it.deliveredAt > 0 }.sortedByDescending { it.deliveredAt }
-                        // Collapsed by default; tap a heading to open its list.
-                        var readOpen by remember { mutableStateOf(false) }
-                        var deliveredOpen by remember { mutableStateOf(false) }
-                        Text(
-                            (if (readOpen) "▾ " else "▸ ") + "Read by ${read.size}",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.fillMaxWidth().clickable { readOpen = !readOpen }.padding(top = 8.dp, bottom = 4.dp),
-                        )
-                        if (readOpen) read.forEach { Text("${nameOf(it.participant)} · ${at(it.readAt)}", style = MaterialTheme.typography.bodySmall) }
-                        Text(
-                            (if (deliveredOpen) "▾ " else "▸ ") + "Delivered to ${delivered.size}",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.fillMaxWidth().clickable { deliveredOpen = !deliveredOpen }.padding(top = 8.dp, bottom = 4.dp),
-                        )
-                        if (deliveredOpen) delivered.forEach { Text("${nameOf(it.participant)} · ${at(it.deliveredAt)}", style = MaterialTheme.typography.bodySmall) }
-                        Text(
-                            "Only members with read receipts turned on appear in the lists.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { infoFor = null }) { Text("Close") } },
+        MessageInfoScreen(
+            m,
+            isGroup = chat?.isGroup == true,
+            nameOf = { jid -> mentionNames[userOf(jid)] ?: userOf(jid) },
+            onDismiss = { infoFor = null },
         )
     }
 
@@ -1113,14 +1085,16 @@ private fun openFile(ctx: Context, path: String, mime: String) {
 @Composable
 internal fun rememberBitmap(path: String, maxSide: Int): ImageBitmap? {
     val key = "$path|$maxSide"
-    val state = produceState<ImageBitmap?>(pictureCache.get(key), path, maxSide) {
-        if (path.isBlank()) { value = null; return@produceState }
-        if (value != null) return@produceState // already decoded earlier: shown at once, nothing to do
-        val bmp = withContext(Dispatchers.IO) { MediaFiles.decodeSampled(path, maxSide)?.asImageBitmap() }
-        if (bmp != null) pictureCache.put(key, bmp)
-        value = bmp
+    // Keyed, so a new path never keeps showing the previous picture (the state used to survive the change).
+    return androidx.compose.runtime.key(key) {
+        val state = produceState<ImageBitmap?>(pictureCache.get(key)) {
+            if (path.isBlank() || value != null) return@produceState // nothing to load, or decoded earlier
+            val bmp = withContext(Dispatchers.IO) { MediaFiles.decodeSampled(path, maxSide)?.asImageBitmap() }
+            if (bmp != null) pictureCache.put(key, bmp)
+            value = bmp
+        }
+        state.value
     }
-    return state.value
 }
 
 /** Pictures decoded for chat bubbles and the attachment tray (24 MB), so scrolling back does not decode them again. */
@@ -1140,6 +1114,7 @@ private fun Bubble(
     onLong: (() -> Rect?) -> Unit,
     onPlay: () -> Unit,
     onSender: () -> Unit,
+    onSenderPicture: () -> Unit,
     highlighted: Boolean = false,
     showAvatar: Boolean = false,
     showSender: Boolean = true,
@@ -1170,7 +1145,7 @@ private fun Bubble(
         if (isGroup && !m.fromMe) {
             // Discord style: the picture sits at the top of the sender's chain; the chain's other messages keep the gap.
             if (showAvatar) {
-                com.classic.whatsapp.ui.Avatar(m.senderId, cleanName(m.senderName).ifBlank { m.senderId.substringBefore('@') }, Modifier.size(28.dp).clickable(onClick = onSender))
+                com.classic.whatsapp.ui.Avatar(m.senderId, cleanName(m.senderName).ifBlank { m.senderId.substringBefore('@') }, Modifier.size(28.dp).clickable(onClick = onSenderPicture))
             } else {
                 Spacer(Modifier.width(28.dp))
             }

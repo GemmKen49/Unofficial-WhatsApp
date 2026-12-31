@@ -1,5 +1,6 @@
 package com.classic.whatsapp.ui.conversation
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,39 +21,47 @@ internal fun PollVotesDialog(m: MessageEntity, onDismiss: () -> Unit) {
     val app = LocalContext.current.applicationContext as ClassicApp
     val options = remember(m.pollOptions) { m.pollOptions.split('\n').filter { it.isNotEmpty() } }
     val mine = remember(m.pollMine) { m.pollMine.split('\n').filter { it.isNotEmpty() } }
-    var rows by remember { mutableStateOf<List<List<String>>?>(null) }
+    var rows by remember { mutableStateOf<List<List<Pair<String, String>>>?>(null) }
+    var open by remember { mutableStateOf(emptySet<Int>()) } // every option starts collapsed
     LaunchedEffect(m.messageId, m.pollResults) {
         rows = try {
-            app.repo.pollVoters(m).map { ids -> ids.distinct().map { app.repo.callPeerName(it) } }
+            app.repo.pollVoters(m).map { ids -> ids.distinct().map { it to app.repo.callPeerName(it) } }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             options.map { emptyList() }
         }
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Votes") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (m.pollHideNames) {
-                    Text("The creator of this poll hides who voted.", style = MaterialTheme.typography.bodySmall)
-                }
-                options.forEachIndexed { i, option ->
-                    val names = rows?.getOrNull(i).orEmpty()
-                    val me = option in mine
-                    val total = names.size + if (me) 1 else 0
-                    Text(option, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
-                    Text("$total vote${if (total == 1) "" else "s"}", style = MaterialTheme.typography.labelSmall)
-                    if (!m.pollHideNames) {
-                        (listOfNotNull(if (me) "You" else null) + names).forEach { n ->
-                            Text(n, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
-                        }
-                    }
-                }
-                if (rows == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
+    InfoScreen("Poll votes", onDismiss) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            if (m.text.isNotBlank()) Text(m.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+            if (m.pollHideNames) {
+                Text("The creator of this poll hides who voted.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+            options.forEachIndexed { i, option ->
+                val voters = rows?.getOrNull(i).orEmpty()
+                val me = option in mine
+                val total = voters.size + if (me) 1 else 0
+                val expandable = !m.pollHideNames && total > 0
+                HorizontalDivider()
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable(enabled = expandable) { open = if (i in open) open - i else open + i }
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        (if (!expandable) "" else if (i in open) "▾  " else "▸  ") + option,
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("$total vote${if (total == 1) "" else "s"}", style = MaterialTheme.typography.labelMedium)
+                }
+                if (expandable && i in open) {
+                    if (me) PersonLine("me", "You", null)
+                    voters.forEach { (id, name) -> PersonLine(id, name, null) }
+                }
+            }
+            if (rows == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+        }
+    }
 }

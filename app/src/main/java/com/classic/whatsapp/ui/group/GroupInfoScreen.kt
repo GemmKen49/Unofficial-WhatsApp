@@ -175,7 +175,7 @@ fun GroupInfoScreen(
                     Modifier.fillMaxWidth().clickable { memberMenu = m }.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Avatar(m.jid, shown, Modifier.padding(end = 12.dp).size(40.dp))
+                    Avatar(m.jid, shown, Modifier.padding(end = 12.dp).size(40.dp).clickable { com.classic.whatsapp.ui.PersonCard.show(m.jid, shown) })
                     Column(Modifier.weight(1f)) {
                         Text(shown, style = MaterialTheme.typography.bodyLarge)
                         if (m.username.isNotBlank() && !shown.startsWith("@")) Text("@${m.username}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

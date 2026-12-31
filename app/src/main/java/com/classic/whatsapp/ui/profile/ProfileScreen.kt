@@ -110,7 +110,7 @@ fun ProfileScreen(onBack: () -> Unit, showBack: Boolean = true) {
                         Box(
                             Modifier.fillMaxSize().clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
                             contentAlignment = Alignment.Center,
-                        ) { Text(savedName.take(1).uppercase().ifBlank { "?" }, style = MaterialTheme.typography.displayLarge) }
+                        ) { com.classic.whatsapp.ui.PersonPlaceholder() }
                     }
                 }
                 Box(

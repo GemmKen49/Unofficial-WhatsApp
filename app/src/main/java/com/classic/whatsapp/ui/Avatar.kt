@@ -17,6 +17,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import com.classic.whatsapp.R
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +67,7 @@ fun Avatar(
     modifier: Modifier = Modifier,
     textStyle: TextStyle = MaterialTheme.typography.titleMedium,
     full: Boolean = false,
+    shape: Shape = CircleShape,
 ) {
     val store = (LocalContext.current.applicationContext as ClassicApp).avatars
     val rev by store.rev.collectAsState()
@@ -74,12 +81,22 @@ fun Avatar(
         if (loaded != null) AvatarBitmaps.latest.put(cacheKey, loaded) else AvatarBitmaps.latest.remove(cacheKey)
         value = loaded
     }
-    Box(modifier.clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(shape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
         val b = bitmap
         if (b != null) {
             Image(b, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        } else if (!jid.endsWith("@g.us") && !jid.endsWith("@newsletter")) {
+            PersonPlaceholder()
         } else {
             Text(name.trim().take(1).uppercase().ifBlank { "?" }, style = textStyle)
         }
+    }
+}
+
+/** What a person without a profile picture looks like, everywhere. Fills its parent. */
+@Composable
+fun PersonPlaceholder() {
+    Box(Modifier.fillMaxSize().background(Color(0xFF103529)), contentAlignment = Alignment.Center) {
+        Icon(painterResource(R.drawable.ic_person), contentDescription = null, tint = Color(0xFF25D366), modifier = Modifier.fillMaxSize(0.66f))
     }
 }
