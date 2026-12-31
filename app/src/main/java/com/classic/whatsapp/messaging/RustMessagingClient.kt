@@ -105,6 +105,16 @@ class RustMessagingClient(private val dataDir: File) : MessagingClient {
     override suspend fun sendTyping(chatId: String, state: String) =
         withContext(Dispatchers.IO) { engine.sendTyping(chatId, state) }
 
+    override suspend fun sendContact(chatId: String, name: String, phone: String): String =
+        withContext(Dispatchers.IO) { engine.sendContact(chatId, name, phone) }
+
+    override suspend fun isBlocked(jid: String): Boolean = withContext(Dispatchers.IO) { engine.isBlocked(jid) }
+
+    override suspend fun setBlocked(jid: String, blocked: Boolean) = withContext(Dispatchers.IO) { engine.setBlocked(jid, blocked) }
+
+    override suspend fun commonGroups(ids: List<String>): List<Pair<String, String>> =
+        withContext(Dispatchers.IO) { engine.commonGroups(ids).map { it.jid to it.name } }
+
     override suspend fun sendTextWithPreview(chatId: String, text: String, url: String, title: String, description: String): String =
         withContext(Dispatchers.IO) { engine.sendTextWithPreview(chatId, text, url, title, description) }
 

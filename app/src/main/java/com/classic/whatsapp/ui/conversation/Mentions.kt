@@ -43,6 +43,24 @@ internal fun mentionText(m: MessageEntity, names: Map<String, String>): String {
     return t
 }
 
+/** The pills of a message: each "@Name" shown by [mentionText], with whom it points to. */
+internal fun mentionPills(m: MessageEntity, names: Map<String, String>): List<Pair<String, String?>> =
+    m.mentions.split(',').filter { it.isNotBlank() }.map { jid ->
+        if (jid == "*all") "@all" to null else "@${names[userOf(jid)] ?: userOf(jid)}" to jid
+    }
+
+private val RAW_MENTION = Regex("@(\\d{5,})")
+
+/** Quoted text carries "@<number>": shows names there too, with (untappable) pills. */
+internal fun namedQuote(text: String, names: Map<String, String>): Pair<String, List<Pair<String, String?>>> {
+    val pills = mutableListOf<Pair<String, String?>>()
+    val shown = RAW_MENTION.replace(text) { hit ->
+        val name = names[hit.groupValues[1]]
+        if (name == null) hit.value else "@$name".also { pills += it to null }
+    }
+    return shown to pills
+}
+
 internal fun localDateOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
 
 /** A display name without a raw id tail ("123@s.whatsapp.net" -> "123"). */

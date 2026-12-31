@@ -292,7 +292,7 @@ class ChatRepository(
             mimeType = media?.mimeType.orEmpty(),
             fileName = media?.fileName.orEmpty(),
             fileLength = media?.fileLength ?: 0,
-            mediaRef = if (media != null && media.kind != "viewonce" && media.kind != "poll" && media.kind != "masked") media.toJson() else "",
+            mediaRef = if (media != null && media.kind != "viewonce" && media.kind != "poll" && media.kind != "masked" && media.kind != "contact") media.toJson() else "",
             // history, and messages sent from our other devices, count as already read
             incomingRead = m.fromMe || m.historical,
             replyToId = m.replyToId,
@@ -449,6 +449,36 @@ class ChatRepository(
         deliver(msg)
     }
 
+    /** Shares a contact card, shown in the chat like a received one. */
+    suspend fun sendContact(chatId: String, name: String, number: String) {
+        val now = System.currentTimeMillis()
+        val card = "${name.replace('\t', ' ').replace('\n', ' ')}\t$number"
+        val msg = MessageEntity(chatId, "local-" + UUID.randomUUID(), "", "", card, now, true, STATUS_SENDING, kind = "contact")
+        db.withTransaction {
+            dao.insertMessage(msg)
+            touchChat(chatId, "You: [Contact] $name", now)
+        }
+        deliver(msg)
+    }
+
+    suspend fun blocked(jid: String): Boolean = client.isBlocked(jid)
+
+    suspend fun setBlocked(jid: String, blocked: Boolean) = client.setBlocked(jid, blocked)
+
+    suspend fun commonGroups(ids: List<String>): List<Pair<String, String>> = client.commonGroups(ids)
+
+    /** Removes every message of a chat (and its downloaded files) on this device; the chat stays in the list. */
+    suspend fun clearChat(chatId: String) {
+        for (m in dao.getMessages(chatId)) {
+            if (m.mediaPath.isNotBlank()) { File(m.mediaPath).delete(); File(m.mediaPath + ".wf").delete() }
+            if (m.thumbPath.isNotBlank()) File(m.thumbPath).delete()
+        }
+        db.withTransaction {
+            dao.deleteMessagesOf(chatId)
+            refreshPreview(chatId)
+        }
+    }
+
     /** Sends a recorded voice note (ogg/opus) that lives in [path]. */
     suspend fun sendVoice(chatId: String, path: String, secs: Int, waveform: ByteArray = ByteArray(0)) {
         val f = PendingFile(path, "voice.ogg", "audio/ogg; codecs=opus", File(path).length())
@@ -506,7 +536,10 @@ class ChatRepository(
 
     private suspend fun deliver(m: MessageEntity) {
         try {
-            val realId = if (m.kind == "text") {
+            val realId = if (m.kind == "contact") {
+                val (name, number) = contactsOf(m.text).first()
+                client.sendContact(m.chatId, name, number)
+            } else if (m.kind == "text") {
                 // Links are never previewed: nothing is fetched and no preview data is sent.
 if (m.mentions.isNotBlank() && !m.forwarded) {
                     val ids = m.mentions.split(',').filter { it.isNotBlank() }
@@ -702,6 +735,7 @@ if (m.mentions.isNotBlank() && !m.forwarded) {
     }
 
     fun quoteText(m: MessageEntity): String = when {
+        m.kind == "contact" -> preview(m)
         m.text.isNotBlank() -> m.text
         m.kind == "image" -> "[Photo]"
         m.kind == "sticker" -> "[Sticker]"
@@ -1148,6 +1182,7 @@ if (m.mentions.isNotBlank() && !m.forwarded) {
         "document" -> "[File] " + m.fileName.ifBlank { m.text }
         "viewonce" -> "[View once message]"
         "poll" -> "[Poll] ${m.text}"
+        "contact" -> "[Contact] " + contactsOf(m.text).joinToString { it.first }
         "masked" -> "[Hidden message]"
         "sticker" -> "[Sticker]"
         "audio" -> if (m.voice) "[Voice message]" else "[Audio] " + m.fileName
@@ -1155,6 +1190,10 @@ if (m.mentions.isNotBlank() && !m.forwarded) {
         else -> m.text
     }
 }
+
+/** The people in a "contact" message: one "name<TAB>digits" line each. */
+fun contactsOf(text: String): List<Pair<String, String>> =
+    text.split('\n').map { it.substringBefore('\t') to it.substringAfter('\t', "") }
 
 class ChannelMeta(val name: String, val description: String, val subscribers: Long, val verified: Boolean)
 

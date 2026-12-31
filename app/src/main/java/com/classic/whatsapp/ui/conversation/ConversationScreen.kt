@@ -22,6 +22,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.snapshotFlow
@@ -606,6 +608,7 @@ fun ConversationScreen(
                         },
                         onPlay = { playAudio(m) },
                         onSender = { onOpenInfo(m.senderId) },
+                        onMention = { onOpenInfo(it) },
                         onSenderPicture = {
                             com.classic.whatsapp.ui.PersonCard.show(m.senderId, cleanName(m.senderName).ifBlank { m.senderId.substringBefore('@') })
                         },
@@ -690,7 +693,8 @@ fun ConversationScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    Text(repo.quoteText(r), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    val (quote, quotePills) = namedQuote(repo.quoteText(r), mentionNames)
+                    com.classic.whatsapp.ui.LinkTextPlain(quote, quotePills, maxLines = 1)
                 }
                 IconButton(onClick = { replyTo = null }) { Icon(Icons.Default.Close, contentDescription = "Cancel reply") }
             }
@@ -855,7 +859,7 @@ fun ConversationScreen(
                     ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("message", m.text))
                 })
             }
-            if (m.text.isNotBlank() && m.kind != "deleted") add(MenuEntry("View selectable text") { selectableFor = m })
+            if (m.text.isNotBlank() && m.kind != "deleted" && m.kind != "contact") add(MenuEntry("View selectable text") { selectableFor = m })
             if (canPin && m.kind != "deleted" && m.messageId.isNotBlank() && !m.messageId.startsWith("local-")) {
                 val pinnedNow = m.pinnedUntil > System.currentTimeMillis()
                 add(MenuEntry(if (pinnedNow) "Unpin" else "Pin") {
@@ -1084,7 +1088,7 @@ internal suspend fun startForward(ctx: Context, app: ClassicApp, list: List<Mess
     return skipped
 }
 
-private fun openFile(ctx: Context, path: String, mime: String) {
+internal fun openFile(ctx: Context, path: String, mime: String) {
     try {
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", File(path))
         val i = Intent(Intent.ACTION_VIEW)
@@ -1131,6 +1135,7 @@ private fun Bubble(
     onPlay: () -> Unit,
     onSender: () -> Unit,
     onSenderPicture: () -> Unit,
+    onMention: (String) -> Unit,
     highlighted: Boolean = false,
     showAvatar: Boolean = false,
     showSender: Boolean = true,
@@ -1177,7 +1182,10 @@ private fun Bubble(
             },
             modifier = Modifier.widthIn(max = 300.dp).onGloballyPositioned { coords = it },
         ) {
-            Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            // The quote stretches to the bubble's inner width (measured, as intrinsic sizing would not suit every content).
+            var contentWidth by remember(m.messageId, m.text, m.status) { mutableStateOf(0.dp) }
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp).onSizeChanged { contentWidth = with(density) { it.width.toDp() } }) {
                 if (isGroup && !m.fromMe && showSender && cleanName(m.senderName).isNotBlank()) {
                     Text(
                         cleanName(m.senderName),
@@ -1191,15 +1199,18 @@ private fun Bubble(
                     Text(if (from.isNotBlank()) "↪ Forwarded from $from" else "↪ Forwarded", style = MaterialTheme.typography.labelSmall, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (m.replyToId.isNotBlank() && m.kind != "deleted") {
-                    Row(Modifier.padding(bottom = 4.dp).height(IntrinsicSize.Min).clickable(onClick = onReplyClick)) {
+                    val (quote, quotePills) = namedQuote(
+                        if (m.replyToChat == "status@broadcast") "[status]" else m.replyToText.ifBlank { "Message" },
+                        mentionNames,
+                    )
+                    Row(
+                        Modifier.padding(bottom = 4.dp).height(IntrinsicSize.Min).widthIn(min = contentWidth)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.16f))
+                            .clickable(onClick = onReplyClick),
+                    ) {
                         Box(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
-                        Text(
-                            if (m.replyToChat == "status@broadcast") "[status]" else m.replyToText.ifBlank { "Message" },
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 6.dp),
-                        )
+                        com.classic.whatsapp.ui.LinkTextPlain(quote, quotePills, Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
                     }
                 }
                 when (m.kind) {
@@ -1219,6 +1230,20 @@ private fun Bubble(
                         )
                     }
                     "poll" -> PollContent(m, onVote)
+                    "contact" -> contactsOf(m.text).forEach { (name, number) ->
+                        Row(
+                            Modifier.clickable(enabled = number.isNotBlank()) {
+                                com.classic.whatsapp.ui.PersonCard.show("$number@s.whatsapp.net", name)
+                            }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            com.classic.whatsapp.ui.Avatar("$number@s.whatsapp.net", name, Modifier.size(40.dp))
+                            Column(Modifier.padding(start = 10.dp)) {
+                                Text(name, style = MaterialTheme.typography.titleSmall)
+                                if (number.isNotBlank()) Text("+$number", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
                     "sticker" -> StickerContent(m.mediaPath, m.thumbPath, downloading)
                     "masked" -> Text(
                         "Hidden from linked devices (view-once media or a restricted chat). Open it on your phone.",
@@ -1236,7 +1261,9 @@ private fun Bubble(
                         fontStyle = FontStyle.Italic,
                     )
                 }
-                if (m.text.isNotBlank() && m.kind != "deleted" && m.kind != "poll") LinkText(mentionText(m, mentionNames), MaterialTheme.typography.bodyMedium)
+                if (m.text.isNotBlank() && m.kind != "deleted" && m.kind != "poll" && m.kind != "contact") {
+                    LinkText(mentionText(m, mentionNames), MaterialTheme.typography.bodyMedium, pills = mentionPills(m, mentionNames), onPill = onMention)
+                }
 
                 Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                     val dim = MaterialTheme.colorScheme.onSurfaceVariant

@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Icon
@@ -96,7 +95,7 @@ fun Avatar(
 /** What a person without a profile picture looks like, everywhere. Fills its parent. */
 @Composable
 fun PersonPlaceholder() {
-    Box(Modifier.fillMaxSize().background(Color(0xFF6E7377)), contentAlignment = Alignment.Center) {
-        Icon(painterResource(R.drawable.ic_person), contentDescription = null, tint = Color(0xFFDADDE0), modifier = Modifier.fillMaxSize(0.66f))
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        Icon(painterResource(R.drawable.ic_person), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxSize(0.66f))
     }
 }

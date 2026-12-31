@@ -82,10 +82,11 @@ private const val COMMUNITY_INFO = "community/{id}"
 private const val CHANNEL_INFO = "channelinfo/{id}"
 private const val STATUS_VIEW = "status/{id}"
 private const val MEDIA = "media/{chatId}/{id}"
+private const val GALLERY = "gallery/{id}"
 
 /** Fast horizontal slide (Discord style) for opening/closing a conversation. */
 private const val SLIDE_MS = 170
-private fun isOverlay(route: String?) = route == CHAT || route == SHARE || route == STATUS_VIEW || route == MEDIA || route == CHANNEL || route == CONTACTS || route == SETTINGS || route == PRIVACY || route == STORAGE || route == HIDDEN || route == CONTACT_INFO || route == GROUP_INFO || route == COMMUNITY_INFO || route == CHANNEL_INFO
+private fun isOverlay(route: String?) = route == CHAT || route == SHARE || route == STATUS_VIEW || route == MEDIA || route == GALLERY || route == CHANNEL || route == CONTACTS || route == SETTINGS || route == PRIVACY || route == STORAGE || route == HIDDEN || route == CONTACT_INFO || route == GROUP_INFO || route == COMMUNITY_INFO || route == CHANNEL_INFO
 
 private enum class Tab(val route: String, val label: String) {
     Calls(CALLS, "Calls"),
@@ -327,12 +328,25 @@ private fun MainScaffold() {
                     ContactInfoScreen(
                         jid = Uri.decode(entry.arguments?.getString("id").orEmpty()),
                         onBack = { nav.popBackStack() },
+                        onOpenGallery = { id -> nav.navigate("gallery/${Uri.encode(id)}") },
+                        onOpenChat = { id -> nav.navigate("chat/${Uri.encode(id)}") },
+                        onChatDeleted = { nav.popBackStack(CHATS, false) },
                         onMessage = { id ->
                             // Came from a chat: just go back to it; otherwise open the chat.
                             val prev = nav.previousBackStackEntry?.destination?.route
                             if (prev == CHAT && Uri.decode(nav.previousBackStackEntry?.arguments?.getString("id").orEmpty()) == id) nav.popBackStack()
                             else nav.navigate("chat/${Uri.encode(id)}") { popUpTo(CONTACT_INFO) { inclusive = true } }
                         },
+                    )
+                }
+            }
+            composable(GALLERY, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                val chatId = Uri.decode(entry.arguments?.getString("id").orEmpty())
+                Opaque {
+                    com.classic.whatsapp.ui.contactinfo.ChatGalleryScreen(
+                        chatId = chatId,
+                        onBack = { nav.popBackStack() },
+                        onOpenMedia = { msg -> nav.navigate("media/${Uri.encode(chatId)}/${Uri.encode(msg)}") },
                     )
                 }
             }

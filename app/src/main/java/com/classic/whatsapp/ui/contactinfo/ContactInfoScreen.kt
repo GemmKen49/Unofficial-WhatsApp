@@ -28,6 +28,8 @@ import com.classic.whatsapp.ClassicApp
 import com.classic.whatsapp.ui.Avatar
 import com.classic.whatsapp.ui.PhotoViewerDialog
 import com.classic.whatsapp.ui.contacts.ContactDialog
+import com.classic.whatsapp.R
+import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.launch
 
 /**
@@ -35,7 +37,14 @@ import kotlinx.coroutines.launch
  * Edit only changes the local address book entry (name + number); it cannot change the person's real profile.
  */
 @Composable
-fun ContactInfoScreen(jid: String, onBack: () -> Unit, onMessage: (String) -> Unit) {
+fun ContactInfoScreen(
+    jid: String,
+    onBack: () -> Unit,
+    onMessage: (String) -> Unit,
+    onOpenGallery: (String) -> Unit,
+    onOpenChat: (String) -> Unit,
+    onChatDeleted: () -> Unit,
+) {
     val app = LocalContext.current.applicationContext as ClassicApp
     val repo = app.repo
     val avatars = app.avatars
@@ -83,38 +92,50 @@ fun ContactInfoScreen(jid: String, onBack: () -> Unit, onMessage: (String) -> Un
         }
     }
 
+    val chatId = repo.resolveChat(jid)
+    val startCall = com.classic.whatsapp.calls.rememberCallStarter()
+    val messages by androidx.compose.runtime.remember(chatId) { repo.messages(chatId) }.collectAsState(initial = emptyList())
+    val shared = remember(messages) { messages.count { galleryKind(it) != null } }
+    var sharing by remember { mutableStateOf(false) }
+    var muting by remember { mutableStateOf(false) }
+    val muted = (chat?.mutedUntil ?: 0L) > System.currentTimeMillis()
+
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-            Text("Contact info", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            if (number.isNotBlank()) TextButton(onClick = { editing = true }) { Text("Edit") }
-        }
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Avatar(jid, name, Modifier.size(160.dp).clickable { photo = true }, MaterialTheme.typography.displayLarge, full = true)
-            Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 16.dp, start = 24.dp, end = 24.dp))
-            if (number.isNotBlank()) Text("+$number", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = { onMessage(repo.resolveChat(jid)) }, modifier = Modifier.padding(top = 16.dp)) { Text("Message") }
+            Text(name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp, start = 24.dp, end = 24.dp))
+            Text(
+                if (number.isNotBlank()) "+$number" else "Number hidden by WhatsApp",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clickable(enabled = number.isNotBlank()) { copy("Phone number", "+$number") }.padding(4.dp),
+            )
         }
-        HorizontalDivider(Modifier.padding(top = 24.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp)) {
+            ProfileAction(R.drawable.ic_call, "Voice") { startCall(pnJid, name, false, false) }
+            ProfileAction(R.drawable.ic_videocam, "Video") { startCall(pnJid, name, true, false) }
+            ProfileAction(R.drawable.ic_chat, "Message") { onMessage(chatId) }
+            ProfileAction(R.drawable.ic_share, "Share", enabled = number.isNotBlank()) { sharing = true }
+            ProfileAction(if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications, if (muted) "Muted" else "Notify") {
+                when {
+                    chat == null -> Toast.makeText(ctx, "No chat with this person yet", Toast.LENGTH_SHORT).show()
+                    muted -> scope.launch { repo.setMuted(chatId, 0L) }
+                    else -> muting = true
+                }
+            }
+            ProfileAction(
+                if (savedEntry == null) R.drawable.ic_person_add else R.drawable.ic_edit,
+                if (savedEntry == null) "Add" else "Edit",
+                enabled = number.isNotBlank(),
+            ) { editing = true }
+        }
+        HorizontalDivider()
         InfoRow(
             icon = { Icon(Icons.Default.Info, contentDescription = null) },
             label = "About",
             value = about?.takeIf { it.isNotBlank() } ?: if (aboutLoaded) "Not available" else "…",
         )
-        if (number.isNotBlank()) {
-            InfoRow(
-                icon = { Icon(Icons.Default.Phone, contentDescription = null) },
-                label = "Phone",
-                value = "+$number",
-                onClick = { copy("Phone number", "+$number") },
-            )
-        } else {
-            InfoRow(
-                icon = { Icon(Icons.Default.Phone, contentDescription = null) },
-                label = "Phone",
-                value = "Hidden by WhatsApp (shown once this person is seen in one of your groups' member lists)",
-            )
-        }
         if (!username.isNullOrBlank()) {
             InfoRow(
                 icon = { Icon(Icons.Default.Person, contentDescription = null) },
@@ -123,13 +144,20 @@ fun ContactInfoScreen(jid: String, onBack: () -> Unit, onMessage: (String) -> Un
                 onClick = { copy("Username", "@$username") },
             )
         }
-        val startCall = com.classic.whatsapp.calls.rememberCallStarter()
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { startCall(pnJid, name, false, false) }, modifier = Modifier.weight(1f)) { Text("Voice call") }
-            FilledTonalButton(onClick = { startCall(pnJid, name, true, false) }, modifier = Modifier.weight(1f)) { Text("Video call") }
-        }
         business?.let { b -> BusinessSection(b, copy) }
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth().clickable { onOpenGallery(chatId) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Media, links and docs", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text("$shared  ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        HorizontalDivider()
+        CommonGroups(listOf(jid, pnJid).distinct(), onOpenChat)
+        HorizontalDivider()
+        DangerRows(chatId, pnJid, if (number.isNotBlank()) "+$number" else name, name, onChatDeleted)
     }
+
+    if (sharing) ShareContactDialog(name, number) { sharing = false }
+    if (muting) MuteDialog(chatId) { muting = false }
 
     if (photo) PhotoViewerDialog(jid, name, onDismiss = { photo = false })
 

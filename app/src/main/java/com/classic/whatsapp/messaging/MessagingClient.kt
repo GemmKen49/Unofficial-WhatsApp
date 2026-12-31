@@ -88,6 +88,12 @@ interface MessagingClient {
     /** [state]: "composing", "recording" or "paused". */
     suspend fun sendTyping(chatId: String, state: String)
 
+    suspend fun sendContact(chatId: String, name: String, phone: String): String
+    suspend fun isBlocked(jid: String): Boolean
+    suspend fun setBlocked(jid: String, blocked: Boolean)
+    /** Groups any of [ids] (one person) is a member of, as jid to name. */
+    suspend fun commonGroups(ids: List<String>): List<Pair<String, String>>
+
     suspend fun sendTextWithPreview(chatId: String, text: String, url: String, title: String, description: String): String
 
     /** Reaction counts (emoji, count) per post of a channel, newest [count] posts. */

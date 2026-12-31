@@ -2,8 +2,6 @@ package com.classic.whatsapp.ui.conversation
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -21,7 +19,7 @@ private fun preview(m: MessageEntity) = m.text.ifBlank { m.kind.replaceFirstChar
 
 /**
  * Strip under the top bar showing a pinned message (tap: jump to it, then to the next pin). With several pins the arrow
- * lists them all, one per row; more than four rows scroll.
+ * lists them all, one per row.
  */
 @Composable
 internal fun PinBanner(pinned: List<MessageEntity>, index: Int, onPick: (MessageEntity) -> Unit, onClick: () -> Unit) {
@@ -56,14 +54,12 @@ internal fun PinBanner(pinned: List<MessageEntity>, index: Int, onPick: (Message
                 }
             }
             if (open) {
-                LazyColumn(Modifier.heightIn(max = PIN_ROW * 4)) {
-                    items(pinned, key = { it.messageId }) { m ->
-                        HorizontalDivider()
-                        Box(
-                            Modifier.fillMaxWidth().height(PIN_ROW).clickable { expanded = false; onPick(m) }.padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) { Text(preview(m), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
-                    }
+                pinned.forEach { m ->
+                    HorizontalDivider()
+                    Box(
+                        Modifier.fillMaxWidth().height(PIN_ROW).clickable { expanded = false; onPick(m) }.padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) { Text(preview(m), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
                 }
             }
         }

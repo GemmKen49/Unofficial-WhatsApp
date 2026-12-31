@@ -141,7 +141,9 @@ class ClassicApp : Application() {
                             )
                         if (!e.fromMe && !repo.viewing(e.chatId) && (!repo.isMuted(e.chatId) || mentionedMe)) {
                             val who = if (e.isGroup) "${e.pushName.ifBlank { e.senderId.substringBefore('@') }}: " else ""
-                            val body = e.text.ifBlank {
+                            val body = if (e.media?.kind == "contact") {
+                                "Contact: " + com.classic.whatsapp.data.contactsOf(e.text).joinToString { it.first }
+                            } else e.text.ifBlank {
                                 when (e.media?.kind) {
                                     "image" -> "Photo"
                                     "video" -> "Video"

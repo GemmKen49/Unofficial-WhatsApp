@@ -101,6 +101,13 @@ pub struct CommunityGroupInfo {
     pub members: u32,
 }
 
+/// A group both this account and a given person are in.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CommonGroup {
+    pub jid: String,
+    pub name: String,
+}
+
 /// A channel (newsletter) the account follows.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ChannelInfo {
@@ -1391,6 +1398,91 @@ impl Engine {
         })
     }
 
+    /// Shares a contact card (a vCard whose `waid` lets the receiver message that number). Returns the message id.
+    pub fn send_contact(&self, chat_jid: String, name: String, phone: String) -> Result<String, EngineError> {
+        let jid = parse_jid(&chat_jid)?;
+        let client = self.connected_client()?;
+        let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            return Err(EngineError::Invalid("This contact has no phone number".into()));
+        }
+        // vCard text values: backslash, separators and line breaks must be escaped.
+        let safe = name.replace('\\', "\\\\").replace(';', "\\;").replace(',', "\\,").replace(['\r', '\n'], " ");
+        let vcard = format!("BEGIN:VCARD\nVERSION:3.0\nN:;{safe};;;\nFN:{safe}\nTEL;type=CELL;type=VOICE;waid={digits}:+{digits}\nEND:VCARD");
+        let msg = mk(|v: &mut wa::Message| {
+            v.contact_message = whatsapp_rust::protobuf::MessageField::some(mk(|c: &mut wa::message::ContactMessage| {
+                c.display_name = Some(name);
+                c.vcard = Some(vcard);
+            }));
+        });
+        runtime().block_on(async move {
+            tokio::time::timeout(Duration::from_secs(30), client.send_message(&jid, msg))
+                .await
+                .map_err(|_| EngineError::Internal("Send timed out".into()))?
+                .map(|sent| sent.message_id.to_string())
+                .map_err(|e| EngineError::Internal(e.to_string()))
+        })
+    }
+
+    pub fn is_blocked(&self, user_jid: String) -> Result<bool, EngineError> {
+        let jid = parse_jid(&user_jid)?;
+        let client = self.connected_client()?;
+        runtime().block_on(async move {
+            tokio::time::timeout(Duration::from_secs(20), client.blocking().is_blocked(&jid))
+                .await
+                .map_err(|_| EngineError::Internal("Block list lookup timed out".into()))?
+                .map_err(|e| EngineError::Internal(error_chain(&e)))
+        })
+    }
+
+    pub fn set_blocked(&self, user_jid: String, blocked: bool) -> Result<(), EngineError> {
+        let jid = parse_jid(&user_jid)?;
+        let client = self.connected_client()?;
+        runtime().block_on(async move {
+            let work = async {
+                if blocked {
+                    client.blocking().block(&jid).await
+                } else {
+                    client.blocking().unblock(&jid).await
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(30), work)
+                .await
+                .map_err(|_| EngineError::Internal("Blocking timed out".into()))?
+                .map_err(|e| EngineError::Internal(error_chain(&e)))
+        })
+    }
+
+    /// Groups that have any of `ids` (one person's number id and/or anonymous id) as a member. Uses the cached member
+    /// lists where there are any; a group that cannot be read is left out.
+    pub fn common_groups(&self, ids: Vec<String>) -> Result<Vec<CommonGroup>, EngineError> {
+        let users: Vec<String> = ids.iter().filter_map(|i| parse_jid(i).ok()).map(|j| j.user.to_string()).collect();
+        let client = self.connected_client()?;
+        runtime().block_on(async move {
+            let all = tokio::time::timeout(Duration::from_secs(30), client.groups().list_participating())
+                .await
+                .map_err(|_| EngineError::Internal("Group list timed out".into()))?
+                .map_err(|e| EngineError::Internal(error_chain(&e)))?;
+            let mut found = Vec::new();
+            for g in all {
+                let Ok(Ok(info)) = tokio::time::timeout(Duration::from_secs(10), client.groups().routing_info(&g.id)).await else {
+                    continue;
+                };
+                let member = info.participants.iter().any(|p| {
+                    users.iter().any(|u| p.user.to_string() == *u)
+                        || info
+                            .phone_jid_for_lid_user(&p.user)
+                            .is_some_and(|pn| users.iter().any(|u| pn.user.to_string() == *u))
+                });
+                if member {
+                    found.push(CommonGroup { jid: g.id.to_string(), name: g.subject.clone().unwrap_or_default() });
+                }
+            }
+            found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            Ok(found)
+        })
+    }
+
     /// Upload a local file and send it as an image / video / document message.
     /// Blocks (up to ~10 min); call from a background thread. Returns the message id.
     pub fn send_media(&self, m: OutgoingMedia) -> Result<String, EngineError> {
@@ -1885,6 +1977,23 @@ fn poll_of(msg: &wa::Message) -> Option<&wa::message::PollCreationMessage> {
         .or_else(|| msg.poll_creation_message_v3.as_option())
 }
 
+/// One "name<TAB>digits" line per shared contact (single card or several), or None for other messages.
+fn contact_text(msg: &wa::Message) -> Option<String> {
+    let line = |c: &wa::message::ContactMessage| {
+        let vcard = c.vcard.clone().unwrap_or_default();
+        let tel = vcard.lines().find(|l| l.to_ascii_uppercase().contains("TEL")).unwrap_or_default();
+        let number = tel.rsplit(':').next().unwrap_or_default();
+        let digits: String = number.chars().filter(|ch| ch.is_ascii_digit()).collect();
+        let name = c.display_name.clone().unwrap_or_default().replace(['\t', '\n'], " ");
+        format!("{name}\t{digits}")
+    };
+    if let Some(c) = msg.contact_message.as_option() {
+        return Some(line(c));
+    }
+    let many = msg.contacts_array_message.as_option()?;
+    Some(many.contacts.iter().map(line).collect::<Vec<_>>().join("\n"))
+}
+
 /// The id of the album header message when this message is one picture of a stacked set (message association "media album").
 fn album_parent_of(msg: &wa::Message) -> String {
     let find = |m: &wa::Message| {
@@ -2179,12 +2288,15 @@ fn message_event(
     }
     let base = base_of(msg);
     let poll = poll_of(base);
+    let contact = contact_text(base);
     let text = match poll {
         Some(p) => Some(p.name.clone().unwrap_or_default()),
-        None => msg.text_content().map(str::to_string),
+        None => contact.clone().or_else(|| msg.text_content().map(str::to_string)),
     };
     let media = if poll.is_some() {
         Some(poll_marker())
+    } else if contact.is_some() {
+        Some(media_info("contact", None, None, None, None, None, None, None, None, None, None, false))
     } else if msg.is_view_once() && !msg.placeholder_message.is_set() && !base.placeholder_message.is_set() {
         // Checked on the outer message: unwrapping drops the view-once wrapper. Never downloaded.
         Some(view_once_marker())
