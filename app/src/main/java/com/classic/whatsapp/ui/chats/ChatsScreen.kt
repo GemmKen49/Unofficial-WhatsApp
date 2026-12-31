@@ -600,25 +600,7 @@ private fun SelectionBar(
         }
     }
 
-    if (confirm == "mute") AlertDialog(
-        onDismissRequest = { confirm = null },
-        title = { Text("Mute ${chats.size} chats") },
-        text = {
-            Column {
-                val hour = 60L * 60 * 1000
-                listOf("8 hours" to 8 * hour, "1 week" to 7 * 24 * hour, "Always" to Long.MAX_VALUE).forEach { (label, span) ->
-                    TextButton(onClick = {
-                        val until = if (span == Long.MAX_VALUE) span else System.currentTimeMillis() + span
-                        app.appScope.launch { chats.forEach { app.repo.setMuted(it.chatId, until) } }
-                        confirm = null
-                        onDone()
-                    }) { Text(label) }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
-    )
+    if (confirm == "mute") com.classic.whatsapp.ui.MuteDialog(chats.map { it.chatId }, onDismiss = { confirm = null }, onMuted = onDone)
     if (confirm == "delete") AlertDialog(
         onDismissRequest = { confirm = null },
         title = { Text("Delete ${chats.size} chats?") },

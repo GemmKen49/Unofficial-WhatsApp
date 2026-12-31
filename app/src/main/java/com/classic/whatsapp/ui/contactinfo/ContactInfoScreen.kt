@@ -157,7 +157,7 @@ fun ContactInfoScreen(
     }
 
     if (sharing) ShareContactDialog(name, number) { sharing = false }
-    if (muting) MuteDialog(chatId) { muting = false }
+    if (muting) com.classic.whatsapp.ui.MuteDialog(listOf(chatId), onDismiss = { muting = false })
 
     if (photo) PhotoViewerDialog(jid, name, onDismiss = { photo = false })
 

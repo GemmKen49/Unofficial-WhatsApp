@@ -173,26 +173,3 @@ internal fun ShareContactDialog(name: String, number: String, onDismiss: () -> U
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
-
-@Composable
-internal fun MuteDialog(chatId: String, onDismiss: () -> Unit) {
-    val app = LocalContext.current.applicationContext as ClassicApp
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Mute notifications") },
-        text = {
-            Column {
-                val hour = 60L * 60 * 1000
-                listOf("8 hours" to 8 * hour, "1 week" to 7 * 24 * hour, "Always" to Long.MAX_VALUE).forEach { (label, span) ->
-                    TextButton(onClick = {
-                        val until = if (span == Long.MAX_VALUE) span else System.currentTimeMillis() + span
-                        app.appScope.launch { app.repo.setMuted(chatId, until) }
-                        onDismiss()
-                    }) { Text(label) }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}

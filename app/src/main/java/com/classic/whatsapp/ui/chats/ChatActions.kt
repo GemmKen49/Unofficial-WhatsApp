@@ -64,29 +64,7 @@ fun ChatActionsDialog(chat: ChatEntity, onDismiss: () -> Unit, onGone: () -> Uni
                 onDelete = null,
             )
         }
-        "mute" -> AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text("Mute notifications") },
-            text = {
-                Column {
-                    val hour = 60L * 60 * 1000
-                    listOf("8 hours" to 8 * hour, "1 week" to 7 * 24 * hour, "Always" to Long.MAX_VALUE).forEach { (label, span) ->
-                        TextButton(onClick = {
-                            val until = if (span == Long.MAX_VALUE) span else System.currentTimeMillis() + span
-                            scope.launch { app.repo.setMuted(chat.chatId, until) }
-                            onDismiss()
-                        }) { Text(label) }
-                    }
-                    Text(
-                        "Only on this device; it is not synced with your phone.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        )
+        "mute" -> com.classic.whatsapp.ui.MuteDialog(listOf(chat.chatId), onDismiss)
         "delete" -> AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text("Delete chat?") },
