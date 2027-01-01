@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,7 +49,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import com.classic.whatsapp.Notifier
 import com.classic.whatsapp.data.MessageEntity
 import com.classic.whatsapp.ui.conversation.rememberBitmap
-import com.classic.whatsapp.ui.formatTime
 import java.io.File
 import kotlinx.coroutines.launch
 
@@ -157,7 +157,13 @@ fun ChannelScreen(chatId: String, onBack: () -> Unit, onViewMedia: (String) -> U
                 contentPadding = PaddingValues(bottom = 24.dp),
                 state = feedState,
             ) {
-                items(messages.asReversed(), key = { it.messageId }) { m ->
+                itemsIndexed(messages.asReversed(), key = { _, m -> m.messageId }) { i, m ->
+                  Column {
+                    // Newest first: a day's divider sits above its newest post.
+                    val above = messages.getOrNull(messages.lastIndex - i + 1)
+                    if (above == null || !com.classic.whatsapp.ui.conversation.sameDay(above.timestamp, m.timestamp)) {
+                        com.classic.whatsapp.ui.conversation.DayDivider(com.classic.whatsapp.ui.conversation.dayLabel(m.timestamp))
+                    }
                     // Swipe left to forward (there is no reply in channels).
                     SwipeToAct(
                         enabled = m.kind != "deleted",
@@ -193,8 +199,10 @@ fun ChannelScreen(chatId: String, onBack: () -> Unit, onViewMedia: (String) -> U
                             }
                         }
                     }
+                  }
                 }
             }
+            com.classic.whatsapp.ui.conversation.StickyDay(feedState, reverse = false) { i -> messages.getOrNull(messages.lastIndex - i)?.timestamp }
             // Back to the newest post once the list has been scrolled down a full screen.
             val showTop by remember { derivedStateOf { feedState.firstVisibleItemIndex > feedState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(3) } }
             androidx.compose.animation.AnimatedVisibility(visible = showTop, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
@@ -312,7 +320,7 @@ private fun PostCard(
                 if (m.text.isNotBlank()) LinkText(m.text, MaterialTheme.typography.bodyMedium)
             }
             Text(
-                formatTime(m.timestamp),
+                com.classic.whatsapp.ui.formatClock(m.timestamp),
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(top = 6.dp).align(Alignment.End),
             )

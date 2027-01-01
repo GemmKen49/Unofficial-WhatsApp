@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 private const val STATUS_CHAT_ID = "status@broadcast"
 private const val STATUS_TTL_MS = 24L * 60 * 60 * 1000
@@ -593,22 +594,32 @@ if (m.mentions.isNotBlank() && !m.forwarded) {
 
     // ---- M9: edits, reactions, link previews, typing, mute, search ----
 
-    /** Chats where someone is typing/recording right now: chatId -> (senderId, state). */
-    val typing = MutableStateFlow<Map<String, Pair<String, String>>>(emptyMap())
+    /** Who is typing / recording right now: chatId -> (senderId -> state), in the order they started. */
+    val typing = MutableStateFlow<Map<String, Map<String, String>>>(emptyMap())
+    private val typingTokens = HashMap<String, Any>()
     private val typingScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lastTypingSent = HashMap<String, Long>()
 
     fun onTyping(e: MessagingEvent.Typing) {
-        val current = typing.value
+        val sender = e.senderId.replace(Regex(":\\d+@"), "@") // one person, whichever device
+        val key = "${e.chatId}|$sender"
         if (e.state == "paused") {
-            typing.value = current - e.chatId
+            stopTyping(e.chatId, sender)
             return
         }
-        val entry = e.senderId to e.state
-        typing.value = current + (e.chatId to entry)
+        val token = Any()
+        synchronized(typingTokens) { typingTokens[key] = token }
+        typing.update { it + (e.chatId to (it[e.chatId].orEmpty() + (sender to e.state))) }
         typingScope.launch {
-            delay(10_000)
-            if (typing.value[e.chatId] == entry) typing.value = typing.value - e.chatId
+            delay(10_000) // no "stopped" arrived
+            if (synchronized(typingTokens) { typingTokens[key] === token }) stopTyping(e.chatId, sender)
+        }
+    }
+
+    private fun stopTyping(chatId: String, sender: String) {
+        typing.update { all ->
+            val left = all[chatId].orEmpty() - sender
+            if (left.isEmpty()) all - chatId else all + (chatId to left)
         }
     }
 
@@ -815,11 +826,18 @@ if (m.mentions.isNotBlank() && !m.forwarded) {
     suspend fun clearCallLog() = dao.clearCallLog()
 
     /** Saved name, chat title or the bare number for a call peer. */
-    suspend fun callPeerName(jid: String): String =
-        dao.contactName(jid)?.takeIf { it.isNotBlank() }
-            ?: dao.allChats().firstOrNull { it.chatId == jid }?.displayTitle?.takeIf { it.isNotBlank() }
-            ?: (if (jid.endsWith("@lid")) runCatching { client.phoneForLid(jid) }.getOrDefault("").takeIf { it.isNotBlank() }?.let { "+$it" } else null)
-            ?: jid.substringBefore('@').substringBefore(':')
+    suspend fun callPeerName(jid: String): String {
+        val id = jid.replace(Regex(":\\d+@"), "@")
+        val phone = when {
+            id.endsWith("@s.whatsapp.net") -> id.substringBefore('@')
+            id.endsWith("@lid") -> runCatching { client.phoneForLid(id) }.getOrDefault("").filter { it.isDigit() }
+            else -> ""
+        }
+        val ids = listOfNotNull(if (phone.isBlank()) null else "$phone@s.whatsapp.net", id)
+        return ids.firstNotNullOfOrNull { dao.contactName(it)?.takeIf { n -> n.isNotBlank() } }
+            ?: ids.firstNotNullOfOrNull { realName(dao.getChat(it)?.displayTitle) }
+            ?: if (phone.isNotBlank()) "+$phone" else id.substringBefore('@')
+    }
 
     fun clearCommunityData() = communityCache.clear()
 

@@ -44,3 +44,36 @@ internal fun DayDivider(label: String) {
         }
     }
 }
+
+/**
+ * The day of the posts at the top of [state], kept there while they scroll; the next day's own divider pushes it out.
+ * [timeAt] gives a list item's time by index. [reverse]: the list is laid out from the bottom (chats).
+ */
+@Composable
+internal fun BoxScope.StickyDay(state: LazyListState, reverse: Boolean, timeAt: (Int) -> Long?) {
+    var height by remember { mutableIntStateOf(0) }
+    val time by rememberUpdatedState(timeAt)
+    val sticky by remember(state, reverse) {
+        derivedStateOf {
+            val info = state.layoutInfo
+            fun top(i: LazyListItemInfo) = if (reverse) info.viewportEndOffset - (i.offset + i.size) else i.offset - info.viewportStartOffset
+            fun starts(index: Int): Boolean {
+                val mine = time(index) ?: return false
+                val above = time(if (reverse) index + 1 else index - 1)
+                return above == null || !sameDay(above, mine)
+            }
+            val items = info.visibleItemsInfo.sortedBy { top(it) }
+            val first = items.firstOrNull { top(it) + it.size > 0 } ?: return@derivedStateOf null
+            // Its own divider is still fully in view: nothing to add.
+            if (starts(first.index) && top(first) >= 0) return@derivedStateOf null
+            val day = time(first.index)?.let { dayLabel(it) } ?: return@derivedStateOf null
+            val next = items.firstOrNull { top(it) > top(first) && starts(it.index) }
+            val push = if (next != null && top(next) < height) top(next) - height else 0
+            day to push
+        }
+    }
+    val (label, push) = sticky ?: return
+    Box(Modifier.align(Alignment.TopCenter).clipToBounds()) {
+        Box(Modifier.onSizeChanged { height = it.height }.offset { IntOffset(0, push) }) { DayDivider(label) }
+    }
+}

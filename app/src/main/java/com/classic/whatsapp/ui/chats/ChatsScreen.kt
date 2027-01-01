@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
 private var lastChats: List<ChatEntity>? = null
 private var lastStatuses: List<MessageEntity> = emptyList()
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsScreen(
     onOpen: (String) -> Unit,
@@ -244,17 +244,8 @@ fun ChatsScreen(
                 }
                 if (filtered.isEmpty()) EmptyState("No matches.")
                 else LazyColumn(Modifier.fillMaxSize(), state = chatListState, userScrollEnabled = !refreshing) {
-                    // Pinned chats first, then by day; the heading of the part being scrolled stays at the top.
-                    val sections = filtered.sortedByDescending { it.chatId in pinned }.groupBy {
-                        when {
-                            it.chatId in pinned -> "Pinned"
-                            it.lastTimestamp > 0 -> com.classic.whatsapp.ui.conversation.dayLabel(it.lastTimestamp)
-                            else -> "Earlier"
-                        }
-                    }
-                    sections.forEach { (heading, inSection) ->
-                    stickyHeader(key = "heading:$heading") { com.classic.whatsapp.ui.conversation.DayDivider(heading) }
-                    items(inSection, key = { it.chatId }) { c ->
+                    // Pinned chats first (stable, so the original order is kept inside both parts).
+                    items(filtered.sortedByDescending { it.chatId in pinned }, key = { it.chatId }) { c ->
                         ChatRow(
                             c,
                             selected = c.chatId in selectedChats,
@@ -272,7 +263,6 @@ fun ChatsScreen(
                                 }
                             },
                         )
-                    }
                     }
                 }
             }

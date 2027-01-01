@@ -1919,10 +1919,24 @@ fn forward(l: &Arc<dyn EngineListener>, ev: &Event) {
             Some((chat_id, posts)) => EngineEvent::LiveReactions { chat_id, posts },
             None => return,
         },
-        Event::ChatPresence(u) => match parse_chat_presence(&format!("{u:?}")) {
-            Some((chat_id, sender_id, state)) => EngineEvent::Typing { chat_id, sender_id, state },
-            None => return,
-        },
+        Event::ChatPresence(u) => {
+            if u.source.is_from_me {
+                return; // our own typing on another device
+            }
+            let doing = format!("{:?}", u.state).to_ascii_lowercase();
+            let state = if doing.contains("record") || doing.contains("audio") {
+                "recording"
+            } else if doing.contains("compos") || doing.contains("typ") {
+                "composing"
+            } else {
+                "paused"
+            };
+            EngineEvent::Typing {
+                chat_id: u.source.chat.to_string(),
+                sender_id: u.source.sender.to_string(),
+                state: state.to_string(),
+            }
+        }
         Event::Receipt(r) => {
             let kind = match r.r#type {
                 ReceiptType::Delivered => "delivered",
@@ -2374,28 +2388,6 @@ fn extract_preview(msg: &wa::Message) -> Option<(String, String, String)> {
         return None;
     }
     Some((url, title, description))
-}
-
-/// Pulls (chat, sender, state) out of the Debug text of a chat-state event, so no upstream field names are needed.
-fn parse_chat_presence(dbg: &str) -> Option<(String, String, String)> {
-    let mut ids: Vec<String> = Vec::new();
-    for tok in dbg.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '@' | '.' | ':' | '_' | '-'))) {
-        let tok = tok.trim_end_matches('.');
-        if tok.contains('@') && (tok.ends_with("s.whatsapp.net") || tok.ends_with("g.us") || tok.ends_with("@lid")) {
-            ids.push(tok.to_string());
-        }
-    }
-    let chat = ids.first()?.clone();
-    let sender = ids.get(1).cloned().unwrap_or_else(|| chat.clone());
-    let lower = dbg.to_ascii_lowercase();
-    let state = if lower.contains("recording") || lower.contains("audio") {
-        "recording"
-    } else if lower.contains("composing") {
-        "composing"
-    } else {
-        "paused"
-    };
-    Some((chat, sender, state.into()))
 }
 
 /// Builds the app-level event for a text/media message (live or from history sync).

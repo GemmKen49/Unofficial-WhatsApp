@@ -526,9 +526,9 @@ fun ConversationScreen(
                     )
                     Column {
                         Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        typingMap[chatId]?.let { t ->
-                            val who = if (chat?.isGroup == true) messages.lastOrNull { it.senderId == t.first && it.senderName.isNotBlank() }?.senderName else null
-                            val doing = if (t.second == "recording") "recording audio…" else "typing…"
+                        typingMap[chatId]?.entries?.firstOrNull()?.let { t ->
+                            val who = if (chat?.isGroup == true) messages.lastOrNull { it.senderId == t.key && it.senderName.isNotBlank() }?.senderName else null
+                            val doing = if (t.value == "recording") "recording audio…" else "typing…"
                             Text(
                                 if (who != null) "$who is $doing" else doing,
                                 style = MaterialTheme.typography.labelSmall,
@@ -743,26 +743,17 @@ fun ConversationScreen(
               }
             }
         }
-        // The day of the oldest message on screen stays at the top. Hidden while that day's own divider is in view there.
-        val stickyDay by remember(chatId) {
-            derivedStateOf {
-                val info = listState.layoutInfo
-                val top = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf null
-                val index = messages.lastIndex - top.index
-                val m = messages.getOrNull(index) ?: return@derivedStateOf null
-                val older = messages.getOrNull(index - 1)
-                val ownDividerShows = (older == null || !sameDay(older.timestamp, m.timestamp)) &&
-                    info.viewportEndOffset - (top.offset + top.size) >= 0
-                if (ownDividerShows) null else dayLabel(m.timestamp)
-            }
-        }
-        stickyDay?.let { Box(Modifier.align(Alignment.TopCenter)) { DayDivider(it) } }
+        StickyDay(listState, reverse = true) { i -> messages.getOrNull(messages.lastIndex - i)?.timestamp }
         if (showJump) {
             SmallFloatingActionButton(
                 onClick = { scope.launch { listState.animateScrollToItem(0) } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
             ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Go to latest message") }
         }
+        }
+
+        typingMap[chatId]?.forEach { (sender, state) ->
+            key(sender) { TypingRow(sender, state, knownNames[userOf(sender)], knownNames) }
         }
 
         error?.let {
@@ -1273,6 +1264,9 @@ private fun Bubble(
                 m.fromMe -> MaterialTheme.colorScheme.primaryContainer
                 else -> MaterialTheme.colorScheme.surfaceVariant
             },
+            border = if (m.kind != "deleted" && m.pinnedUntil > System.currentTimeMillis()) {
+                androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            } else null,
             modifier = Modifier.widthIn(max = 300.dp).onGloballyPositioned { coords = it },
         ) {
             // The quote stretches to the bubble's inner width (measured, as intrinsic sizing would not suit every content).
