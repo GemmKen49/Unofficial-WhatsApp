@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.classic.whatsapp.ClassicApp
+import com.classic.whatsapp.data.personLabel
 import com.classic.whatsapp.R
 import androidx.compose.ui.res.painterResource
 import com.classic.whatsapp.data.ChatEntity
@@ -52,7 +53,7 @@ import kotlinx.coroutines.launch
 private var lastChats: List<ChatEntity>? = null
 private var lastStatuses: List<MessageEntity> = emptyList()
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ChatsScreen(
     onOpen: (String) -> Unit,
@@ -243,8 +244,17 @@ fun ChatsScreen(
                 }
                 if (filtered.isEmpty()) EmptyState("No matches.")
                 else LazyColumn(Modifier.fillMaxSize(), state = chatListState, userScrollEnabled = !refreshing) {
-                    // Pinned chats first (stable, so the original order is kept inside both parts).
-                    items(filtered.sortedByDescending { it.chatId in pinned }, key = { it.chatId }) { c ->
+                    // Pinned chats first, then by day; the heading of the part being scrolled stays at the top.
+                    val sections = filtered.sortedByDescending { it.chatId in pinned }.groupBy {
+                        when {
+                            it.chatId in pinned -> "Pinned"
+                            it.lastTimestamp > 0 -> com.classic.whatsapp.ui.conversation.dayLabel(it.lastTimestamp)
+                            else -> "Earlier"
+                        }
+                    }
+                    sections.forEach { (heading, inSection) ->
+                    stickyHeader(key = "heading:$heading") { com.classic.whatsapp.ui.conversation.DayDivider(heading) }
+                    items(inSection, key = { it.chatId }) { c ->
                         ChatRow(
                             c,
                             selected = c.chatId in selectedChats,
@@ -262,6 +272,7 @@ fun ChatsScreen(
                                 }
                             },
                         )
+                    }
                     }
                 }
             }
@@ -522,7 +533,7 @@ private fun ChatRow(c: ChatEntity, onClick: () -> Unit, onLongClick: () -> Unit,
         }
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 12.dp)) {
             Text(
-                formatTime(c.lastTimestamp),
+                com.classic.whatsapp.ui.formatListTime(c.lastTimestamp),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (unread) UnreadGreen else MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -621,14 +632,7 @@ private fun SelectionBar(
 private fun chatLabel(c: ChatEntity): String {
     if (c.isGroup || c.chatId.endsWith("@newsletter")) return c.displayTitle.ifBlank { "Unknown" }
     val avatars = (LocalContext.current.applicationContext as ClassicApp).avatars
-    // A title without any letter is only a number or an anonymous id standing in for a missing name.
-    val name = c.customName.ifBlank { c.title.takeIf { t -> t.any { it.isLetter() } && !t.contains('@') }.orEmpty() }
-    val number = if (c.chatId.endsWith("@s.whatsapp.net")) c.chatId.substringBefore('@') else avatars.phoneOf(c.chatId).orEmpty()
-    return when {
-        name.isNotBlank() -> name
-        number.isNotBlank() -> "+$number"
-        else -> avatars.usernameOf(c.chatId)?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Unknown"
-    }
+    return avatars.personLabel(c.chatId, c.customName.ifBlank { c.title })
 }
 
 private val UnreadGreen = Color(0xFF25D366)

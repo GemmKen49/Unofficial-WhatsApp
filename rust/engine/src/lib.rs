@@ -2863,6 +2863,20 @@ impl Engine {
     }
 
     /// One 60 ms microphone frame (960 samples of 16 kHz mono PCM16). Dropped when the call is busy.
+    /// Round trip to WhatsApp's server right now, in milliseconds (the library has no per-call media statistics).
+    pub fn ping_ms(&self) -> Result<u32, EngineError> {
+        let client = self.connected_client()?;
+        runtime().block_on(async move {
+            let started = std::time::Instant::now();
+            let ping = whatsapp_rust::wacore::iq::keepalive::KeepaliveSpec::default();
+            tokio::time::timeout(Duration::from_secs(5), client.execute(ping))
+                .await
+                .map_err(|_| EngineError::Internal("Ping timed out".into()))?
+                .map_err(|e| EngineError::Internal(e.to_string()))?;
+            Ok(started.elapsed().as_millis().min(u32::MAX as u128) as u32)
+        })
+    }
+
     pub fn call_push_mic(&self, call_id: String, pcm: Vec<i16>) {
         if let Ok(ctx) = call_ctx(&call_id) {
             let _ = ctx.mic_tx.try_send(pcm);

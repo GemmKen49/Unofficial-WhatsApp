@@ -18,3 +18,11 @@ fun formatTime(ms: Long): String {
     val t = Instant.ofEpochMilli(ms).atZone(zone)
     return if (t.toLocalDate() == LocalDate.now(zone)) t.format(TIME) else t.format(DATE)
 }
+
+/** Chat list: the time today, otherwise the date and the time. */
+fun formatListTime(ms: Long): String {
+    if (ms <= 0) return ""
+    val zone = ZoneId.systemDefault()
+    val t = Instant.ofEpochMilli(ms).atZone(zone)
+    return if (t.toLocalDate() == LocalDate.now(zone)) t.format(TIME) else "${t.format(DATE)}, ${t.format(TIME)}"
+}

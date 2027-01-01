@@ -11,6 +11,7 @@ import android.media.*
 import android.media.AudioAttributes
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.PowerManager
 import android.util.Log
 import android.os.VibrationEffect
 import android.os.VibratorManager
@@ -45,6 +46,8 @@ data class CallUi(
     val peerNumber: String = "",
     /** "@username" when known. */
     val peerUsername: String = "",
+    /** Latest server round trip while connected, in ms (0: not measured yet). */
+    val pingMs: Int = 0,
 )
 
 const val CALL_CHANNEL = "calls"
@@ -91,7 +94,50 @@ class CallManager(private val app: ClassicApp) {
     private var everAnswered = false
     private var rejectedByUs = false
 
+    /** Blanks the screen while the phone is at the ear. */
+    private val earLock by lazy {
+        app.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "classic:call-ear")
+            .apply { setReferenceCounted(false) }
+    }
+
+    private fun updateEarSensor(s: CallUi?) {
+        runCatching {
+            // Only when the sound is meant for the ear: not ringing, speaker or video, nor on a headset.
+            val headset = audio.communicationDevice?.type?.let {
+                it != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE && it != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            } == true
+            val atEar = s != null && s.phase != CallPhase.RINGING && !s.speaker && !s.video && !headset
+            if (atEar && !earLock.isHeld) earLock.acquire(4 * 60 * 60 * 1000L)
+            else if (!atEar && earLock.isHeld) earLock.release()
+        }
+    }
+
+    /** One short, strong buzz: the other side is there. */
+    private fun buzzConnected() {
+        runCatching {
+            app.getSystemService(VibratorManager::class.java).defaultVibrator.vibrate(VibrationEffect.createOneShot(120, 255))
+        }
+    }
+
+    private fun measurePing(callId: String) {
+        scope.launch {
+            while (_state.value?.callId == callId) {
+                try {
+                    val ms = app.messaging.pingMs()
+                    _state.value = _state.value?.takeIf { it.callId == callId }?.copy(pingMs = ms) ?: _state.value
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // offline for a moment: keep the last figure
+                }
+                delay(3_000)
+            }
+        }
+    }
+
     init {
+        scope.launch { state.collect { updateEarSensor(it) } }
         nm.createNotificationChannel(
             NotificationChannel(CALL_CHANNEL, "Incoming calls", NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null)
@@ -146,7 +192,13 @@ class CallManager(private val app: ClassicApp) {
         }
         scope.launch { resolveNumber(e.from) }
         ring()
-        showIncomingNotification(e.callId, name, e.isVideo)
+        // A heads-up banner folds away after a few seconds: post it again while it rings.
+        scope.launch {
+            while (_state.value?.callId == e.callId && _state.value?.phase == CallPhase.RINGING && !rejectedByUs) {
+                showIncomingNotification(e.callId, name, e.isVideo)
+                delay(6_000)
+            }
+        }
     }
 
     // ------------------------------------------------------------------ user actions
@@ -195,6 +247,7 @@ class CallManager(private val app: ClassicApp) {
 
     fun decline() {
         val s = _state.value ?: return
+        if (s.phase != CallPhase.RINGING) return // a late swipe of the banner must not touch an answered call
         rejectedByUs = true
         scope.launch {
             runCatching { app.messaging.callReject(s.callId) }
@@ -299,6 +352,8 @@ class CallManager(private val app: ClassicApp) {
                         _state.value = _state.value?.copy(phase = CallPhase.ACTIVE, connectedAt = System.currentTimeMillis())
                         everAnswered = true
                         updateOngoingNotification()
+                        buzzConnected()
+                        measurePing(callId)
                     }
                     track.write(frame, 0, frame.size)
                 }
@@ -495,9 +550,9 @@ class CallManager(private val app: ClassicApp) {
             .setContentTitle(name)
             .setContentText(if (video) "Incoming video call" else "Incoming voice call")
             .setCategory(Notification.CATEGORY_CALL)
-            .setOngoing(true)
-            .setContentIntent(activityIntent(false))
-            .setFullScreenIntent(activityIntent(false), true)
+            // Tap answers, swiping it away declines.
+            .setContentIntent(activityIntent(true))
+            .setDeleteIntent(decline)
             .addAction(action("Decline", decline))
             .addAction(action("Answer", activityIntent(true)))
             .build()

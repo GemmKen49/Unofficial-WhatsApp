@@ -164,6 +164,8 @@ class RustMessagingClient(private val dataDir: File) : MessagingClient {
             )
         }
 
+    override suspend fun pingMs(): Int = withContext(Dispatchers.IO) { engine.pingMs().toInt() }
+
     override suspend fun groupSetPermission(groupId: String, key: String, value: Long) =
         withContext(Dispatchers.IO) { engine.groupSetPermission(groupId, key, value.toUInt()) }
 

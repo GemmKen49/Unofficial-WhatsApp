@@ -84,7 +84,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** WhatsApp's read-receipt blue, fixed on purpose (independent of the dynamic theme colours). */
-private val ReadBlue = Color(0xFF34B7F1)
+private val ReadBlue = Color(0xFF53BDEB)
 private val MEDIA_KINDS = setOf("image", "video", "document", "audio")
 
 private fun canReply(m: MessageEntity) = m.kind != "deleted" && m.status != STATUS_SENDING && m.status != STATUS_FAILED
@@ -189,7 +189,8 @@ fun ConversationScreen(
         messages.filter { cleanName(it.senderName).isNotBlank() }.associate { userOf(it.senderId) to cleanName(it.senderName) }
     }
     fun memberName(mem: com.classic.whatsapp.messaging.GroupMemberInfo) =
-        knownNames[userOf(mem.jid)] ?: cleanName(mem.username.ifBlank { mem.phone }.ifBlank { userOf(mem.jid) })
+        realName(knownNames[userOf(mem.jid)])
+            ?: if (mem.phone.isNotBlank()) "+${mem.phone}" else if (mem.username.isNotBlank()) "@${mem.username.removePrefix("@")}" else "Unknown"
     val mentionNames = remember(members, knownNames) { members.associate { userOf(it.jid) to memberName(it) } + knownNames }
     val mentionPicks = remember(chatId) { mutableStateMapOf<String, String>() } // "@Name" -> jid
     val mentionToken = remember(draft) { Regex("(?:^|\\s)@([^\\s@]*)$").find(draft) }
@@ -509,7 +510,8 @@ fun ConversationScreen(
                 }
             } else Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                val title = chat?.displayTitle ?: chatId.substringBefore('@')
+                val title = if (chat?.isGroup == true || chatId.endsWith("@newsletter")) chat?.displayTitle.orEmpty().ifBlank { "Unknown" }
+                else app.avatars.personLabel(chatId, chat?.customName?.ifBlank { chat?.title })
                 val isChannel = chatId.endsWith("@newsletter")
                 val personal = chat?.isGroup != true && !isChannel
                 Row(
@@ -608,17 +610,29 @@ fun ConversationScreen(
                     scope.launch { listState.animateScrollToItem(messages.lastIndex - idx) }
                 }
             }
-            // The pin shown is the next one above what is on screen; with none above, the newest pin again.
+            fun onScreen(): Set<Any> = listState.layoutInfo.visibleItemsInfo.map { it.key }.toSet()
+            fun placeOf(id: String) = messages.indexOfFirst { it.messageId == id }
+            var lastPinJump by remember(chatId) { mutableStateOf("") }
+            // The pin shown is the newest one that is on the screen or above it; scrolled past all of them, the oldest.
             val pinShown by remember(chatId, pinnedMessages) {
                 derivedStateOf {
-                    val places = pinnedMessages.mapIndexed { i, p -> i to messages.indexOfFirst { it.messageId == p.messageId } }
-                        .filter { it.second >= 0 }
-                    val oldestOnScreen = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.let { messages.lastIndex - it.index } ?: messages.size
-                    (places.filter { it.second < oldestOnScreen }.maxByOrNull { it.second } ?: places.maxByOrNull { it.second })?.first ?: 0
+                    val visible = onScreen()
+                    val bottom = messages.indexOfLast { it.messageId in visible }.let { if (it < 0) messages.lastIndex else it }
+                    val places = pinnedMessages.mapIndexed { i, p -> i to placeOf(p.messageId) }.filter { it.second >= 0 }
+                    (places.filter { it.second <= bottom }.maxByOrNull { it.second } ?: places.minByOrNull { it.second })?.first ?: 0
                 }
             }
             PinBanner(pinnedMessages, pinShown, onPick = ::jumpToPin) {
-                pinnedMessages.getOrNull(pinShown)?.let { jumpToPin(it) }
+                // A pin already in view is not jumped to again: go on to the one above it (then round to the newest).
+                val visible = onScreen()
+                val seen = lastPinJump.takeIf { it in visible } ?: pinnedMessages.getOrNull(pinShown)?.messageId?.takeIf { it in visible }
+                val byPlace = pinnedMessages.filter { placeOf(it.messageId) >= 0 }.sortedBy { placeOf(it.messageId) }
+                val target = if (seen == null) pinnedMessages.getOrNull(pinShown)
+                else byPlace.lastOrNull { placeOf(it.messageId) < placeOf(seen) } ?: byPlace.lastOrNull()
+                if (target != null) {
+                    lastPinJump = target.messageId
+                    jumpToPin(target)
+                }
             }
         }
         // [preview]: the copy shown on the message info page (no selection, menu or highlight).
@@ -649,7 +663,7 @@ fun ConversationScreen(
                         onSender = { infoFor = null; onOpenInfo(m.senderId) },
                         onMention = { infoFor = null; onOpenInfo(it) },
                         onSenderPicture = {
-                            com.classic.whatsapp.ui.PersonCard.show(m.senderId, cleanName(m.senderName).ifBlank { m.senderId.substringBefore('@') })
+                            com.classic.whatsapp.ui.PersonCard.show(m.senderId, app.avatars.personLabel(m.senderId, cleanName(m.senderName)))
                         },
                         highlighted = !preview && (m.messageId == currentHit?.messageId || m.messageId == menuFor?.first?.messageId || m.messageId == flashId || (flashAlbum != null && m.albumId == flashAlbum)),
                         mentionNames = mentionNames,
@@ -722,7 +736,7 @@ fun ConversationScreen(
                     ReaderStack(
                         readers,
                         nameOf = { jid ->
-                            cleanName(messages.firstOrNull { it.senderId == jid && it.senderName.isNotBlank() }?.senderName.orEmpty()).ifBlank { userOf(jid) }
+                            app.avatars.personLabel(jid, cleanName(messages.firstOrNull { it.senderId == jid && it.senderName.isNotBlank() }?.senderName.orEmpty()))
                         },
                     )
                 }
@@ -1222,6 +1236,7 @@ private fun Bubble(
     onVote: (List<String>) -> Unit = {},
     onReactions: () -> Unit = {},
 ) {
+    val senderLabel = (LocalContext.current.applicationContext as ClassicApp).avatars.personLabel(m.senderId, cleanName(m.senderName))
     val bubbleCtx = LocalContext.current
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val hasReactions = m.reactions.isNotBlank() && m.kind != "deleted"
@@ -1244,7 +1259,7 @@ private fun Bubble(
         if (isGroup && !m.fromMe) {
             // Discord style: the picture sits at the top of the sender's chain; the chain's other messages keep the gap.
             if (showAvatar) {
-                com.classic.whatsapp.ui.Avatar(m.senderId, cleanName(m.senderName).ifBlank { m.senderId.substringBefore('@') }, Modifier.size(28.dp).clickable(onClick = onSenderPicture))
+                com.classic.whatsapp.ui.Avatar(m.senderId, senderLabel, Modifier.size(28.dp).clickable(onClick = onSenderPicture))
             } else {
                 Spacer(Modifier.width(28.dp))
             }
@@ -1264,9 +1279,9 @@ private fun Bubble(
             var contentWidth by remember(m.messageId, m.text, m.status) { mutableStateOf(0.dp) }
             val density = androidx.compose.ui.platform.LocalDensity.current
             Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp).onSizeChanged { contentWidth = with(density) { it.width.toDp() } }) {
-                if (isGroup && !m.fromMe && showSender && cleanName(m.senderName).isNotBlank()) {
+                if (isGroup && !m.fromMe && showSender) {
                     Text(
-                        cleanName(m.senderName),
+                        senderLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clickable(onClick = onSender),
@@ -1356,11 +1371,11 @@ private fun Bubble(
                             if (m.edited && m.kind != "deleted") Text("edited · ", style = MaterialTheme.typography.labelSmall, color = dim)
                             Text(com.classic.whatsapp.ui.formatClock(m.timestamp), style = MaterialTheme.typography.labelSmall, color = dim)
                             if (m.fromMe && m.kind != "deleted") {
-                                val ticks = if (m.status == STATUS_SENT) " ✓" else " ✓✓"
-                                Text(
-                                    ticks,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (m.status == STATUS_READ) ReadBlue else dim,
+                                Icon(
+                                    painterResource(if (m.status == STATUS_SENT) R.drawable.ic_done else R.drawable.ic_done_all),
+                                    contentDescription = when (m.status) { STATUS_SENT -> "Sent"; STATUS_READ -> "Read"; else -> "Delivered" },
+                                    tint = if (m.status == STATUS_READ) ReadBlue else dim,
+                                    modifier = Modifier.padding(start = 3.dp).size(15.dp),
                                 )
                             }
                         }

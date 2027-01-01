@@ -75,6 +75,13 @@ fun CallScreen() {
         app.calls.answerRequested.value = false
     }
 
+    // Ringing is shown by the notification alone; this screen takes over once it was tapped. (It is also the fallback
+    // when notifications are switched off, as the call would otherwise be invisible.)
+    var accepted by remember(c.callId) { mutableStateOf(false) }
+    if (answerRequested) accepted = true
+    val notified = remember(c.callId) { ctx.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled() }
+    if (c.incoming && c.phase == CallPhase.RINGING && !accepted && notified) return
+
     var seconds by remember { mutableIntStateOf(0) }
     LaunchedEffect(c.connectedAt) {
         while (c.connectedAt > 0) {
@@ -118,6 +125,9 @@ fun CallScreen() {
                     CallPhase.ACTIVE -> "%d:%02d".format(seconds / 60, seconds % 60)
                 }
                 Text(status, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                if (c.phase == CallPhase.ACTIVE && c.pingMs > 0) {
+                    Text("Latency to server: ${c.pingMs} ms", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp))
+                }
                 if (c.status.isNotEmpty()) {
                     Text(c.status, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
                 }

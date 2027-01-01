@@ -832,7 +832,7 @@ if (m.mentions.isNotBlank() && !m.forwarded) {
         val phone = if (jid.endsWith("@s.whatsapp.net")) user
         else runCatching { client.phoneForLid(jid) }.getOrDefault("").filter { it.isDigit() }
         val ids = listOfNotNull(if (phone.isBlank()) null else "$phone@s.whatsapp.net", jid)
-        fun String?.real() = this?.takeIf { t -> t.isNotBlank() && t.any { it.isLetter() } }
+        fun String?.real() = realName(this)
         val name = ids.firstNotNullOfOrNull { dao.contactName(it)?.takeIf { n -> n.isNotBlank() } }
             ?: ids.firstNotNullOfOrNull { dao.getChat(it)?.displayTitle.real() }
             ?: known[user].real()
@@ -1107,7 +1107,7 @@ if (m.mentions.isNotBlank() && !m.forwarded) {
     suspend fun mentionName(user: String): String {
         for (jid in listOf("$user@s.whatsapp.net", "$user@lid")) {
             val found = reactor(jid, emptyMap()).first
-            if (found.any { it.isLetter() } && found != "Unknown member") return found
+            if (realName(found) != null && found != "Unknown member") return found
         }
         return dao.pushName(user)?.takeIf { it.isNotBlank() } ?: user
     }

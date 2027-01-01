@@ -126,6 +126,8 @@ interface MessagingClient {
     suspend fun channelPostServerId(chatId: String, messageId: String, timestampSecs: Long): Long
 
     suspend fun groupDetails(groupId: String): GroupDetailsInfo
+    /** Round trip to the server in milliseconds. */
+    suspend fun pingMs(): Int
     suspend fun groupSetPermission(groupId: String, key: String, value: Long)
     suspend fun inviteInfo(code: String, channel: Boolean): InviteTarget
     /** False: an admin still has to approve the request. */
