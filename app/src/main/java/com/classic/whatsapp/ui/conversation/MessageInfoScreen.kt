@@ -38,8 +38,8 @@ internal fun MessageInfoScreen(
     m: MessageEntity,
     isGroup: Boolean,
     nameOf: (String) -> String,
-    reactions: String,
-    onReactions: () -> Unit,
+    /** The message exactly as the chat draws it. */
+    preview: @Composable () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val repo = (LocalContext.current.applicationContext as ClassicApp).repo
@@ -52,18 +52,7 @@ internal fun MessageInfoScreen(
     InfoScreen("Message info", onDismiss) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
-                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.End) {
-                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.widthIn(max = 300.dp)) {
-                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.End) {
-                            Text(m.text.ifBlank { m.kind.replaceFirstChar { it.uppercase() } }, maxLines = 8, overflow = TextOverflow.Ellipsis)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(formatClock(m.timestamp), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(end = 4.dp))
-                                Ticks(m.readAt > 0)
-                            }
-                        }
-                    }
-                    ReactionPill(reactions, Modifier.padding(top = 4.dp, end = 8.dp), onClick = onReactions)
-                }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp)) { preview() }
                 HorizontalDivider()
             }
             if (isGroup) {

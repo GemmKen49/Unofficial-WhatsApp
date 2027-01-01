@@ -1,5 +1,11 @@
 package com.classic.whatsapp.ui.conversation
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -59,6 +65,25 @@ internal fun namedQuote(text: String, names: Map<String, String>): Pair<String, 
         if (name == null) hit.value else "@$name".also { pills += it to null }
     }
     return shown to pills
+}
+
+/** Highlights picked mentions in the text field. Only colours change, so cursor positions stay the same. */
+internal class MentionHighlight(private val tokens: List<String>, private val color: Color) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val out = AnnotatedString.Builder(text)
+        for (token in tokens) {
+            var at = text.text.indexOf(token)
+            while (token.isNotEmpty() && at >= 0) {
+                out.addStyle(SpanStyle(color = color, background = color.copy(alpha = 0.2f)), at, at + token.length)
+                at = text.text.indexOf(token, at + token.length)
+            }
+        }
+        return TransformedText(out.toAnnotatedString(), OffsetMapping.Identity)
+    }
+
+    override fun equals(other: Any?) = other is MentionHighlight && other.tokens == tokens && other.color == color
+
+    override fun hashCode() = tokens.hashCode() * 31 + color.hashCode()
 }
 
 internal fun localDateOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()

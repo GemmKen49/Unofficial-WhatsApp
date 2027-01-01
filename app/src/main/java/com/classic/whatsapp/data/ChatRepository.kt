@@ -895,6 +895,10 @@ if (m.mentions.isNotBlank() && !m.forwarded) {
                 val m = dao.getMessage(chatId, p.messageId)
                     ?: dao.findByTime(chatId, p.timestampSecs * 1000, p.timestampSecs * 1000 + 999)
                     ?: continue
+                if (p.deleted) {
+                    onRevoked(MessagingEvent.MessageRevoked(chatId, m.messageId))
+                    continue
+                }
                 matched++
                 // Remember the server's id of the post: pushed (live) reaction counts refer to it.
                 if (p.serverId != 0L && m.serverId != p.serverId) dao.setServerId(chatId, m.messageId, p.serverId)

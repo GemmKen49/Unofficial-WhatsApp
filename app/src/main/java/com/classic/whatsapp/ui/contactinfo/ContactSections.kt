@@ -68,12 +68,13 @@ internal fun CommonGroups(ids: List<String>, onOpenChat: (String) -> Unit) {
 
 /** Block, clear chat and delete chat, each in its own row and each asking first. */
 @Composable
-internal fun DangerRows(chatId: String, jid: String, blockLabel: String, name: String, onChatDeleted: () -> Unit) {
+internal fun DangerRows(chatId: String, jid: String?, blockLabel: String, name: String, onChatDeleted: () -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as ClassicApp
     var blocked by remember(jid) { mutableStateOf(false) }
     var asking by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(jid) {
+        if (jid == null) return@LaunchedEffect // a group: nothing to block
         try {
             blocked = app.repo.blocked(jid)
         } catch (e: CancellationException) {
@@ -90,7 +91,7 @@ internal fun DangerRows(chatId: String, jid: String, blockLabel: String, name: S
         style = MaterialTheme.typography.bodyLarge,
         modifier = Modifier.fillMaxWidth().clickable { asking = key }.padding(16.dp),
     )
-    row((if (blocked) "Unblock " else "Block ") + blockLabel, "block")
+    if (jid != null) row((if (blocked) "Unblock " else "Block ") + blockLabel, "block")
     row("Clear chat", "clear")
     row("Delete chat", "delete")
 
@@ -112,7 +113,7 @@ internal fun DangerRows(chatId: String, jid: String, blockLabel: String, name: S
                 app.appScope.launch(kotlinx.coroutines.Dispatchers.Main) {
                     try {
                         when (what) {
-                            "block" -> { app.repo.setBlocked(jid, !wasBlocked); blocked = !wasBlocked }
+                            "block" -> if (jid != null) { app.repo.setBlocked(jid, !wasBlocked); blocked = !wasBlocked }
                             "clear" -> app.repo.clearChat(chatId)
                             else -> app.repo.delete(chatId)
                         }

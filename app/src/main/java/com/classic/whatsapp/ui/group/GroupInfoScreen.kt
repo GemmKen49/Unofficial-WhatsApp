@@ -2,6 +2,11 @@ package com.classic.whatsapp.ui.group
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import com.classic.whatsapp.R
+import com.classic.whatsapp.ui.contactinfo.DangerRows
+import com.classic.whatsapp.ui.contactinfo.ProfileAction
+import com.classic.whatsapp.ui.contactinfo.galleryKind
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -40,6 +45,8 @@ fun GroupInfoScreen(
     onOpenInfo: (String) -> Unit,
     onLeft: () -> Unit,
     title: String = "Group info",
+    onOpenGallery: (String) -> Unit = {},
+    onChatDeleted: () -> Unit = onLeft,
 ) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as ClassicApp
@@ -58,6 +65,28 @@ fun GroupInfoScreen(
     var photo by remember { mutableStateOf(false) }
 
     fun toast(t: String) = Toast.makeText(ctx, t, Toast.LENGTH_SHORT).show()
+
+    val community = title != "Group info"
+    val startCall = com.classic.whatsapp.calls.rememberCallStarter()
+    val messages by androidx.compose.runtime.remember(groupId) { repo.messages(groupId) }.collectAsState(initial = emptyList())
+    val shared = remember(messages) { messages.count { galleryKind(it) != null } }
+    var muting by remember { mutableStateOf(false) }
+    val muted = (chat?.mutedUntil ?: 0L) > System.currentTimeMillis()
+
+    /** The invite link, through the system share sheet. */
+    fun shareLink() {
+        scope.launch {
+            try {
+                val link = repo.groupInviteLink(groupId, false)
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
+                ctx.startActivity(Intent.createChooser(send, "Share invite link"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast(e.message ?: "Could not get the invite link")
+            }
+        }
+    }
 
     suspend fun reload() {
         try {
@@ -116,13 +145,30 @@ fun GroupInfoScreen(
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Avatar(groupId, d.subject, Modifier.size(120.dp).clickable { photo = true }, MaterialTheme.typography.displayMedium, full = true)
+                    Avatar(groupId, d.subject, Modifier.size(160.dp).clickable { photo = true }, MaterialTheme.typography.displayMedium, full = true)
                     Text(
                         d.subject.ifBlank { chat?.displayTitle.orEmpty() },
                         style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.padding(top = 12.dp).clickable(enabled = canEditInfo) { edit = Edit.Subject },
                     )
                     Text("${d.members.size} members", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp)) {
+                    if (!community) {
+                        val name = d.subject.ifBlank { chat?.displayTitle.orEmpty() }
+                        ProfileAction(R.drawable.ic_call, "Voice") { startCall(groupId, name, false, true) }
+                        ProfileAction(R.drawable.ic_videocam, "Video") { startCall(groupId, name, true, true) }
+                        ProfileAction(R.drawable.ic_chat, "Message") { onMessage(groupId) }
+                    }
+                    ProfileAction(R.drawable.ic_share, "Share") { shareLink() }
+                    ProfileAction(if (muted) R.drawable.ic_notifications_off else R.drawable.ic_notifications, if (muted) "Muted" else "Notify") {
+                        when {
+                            chat == null -> toast("No chat for this group yet")
+                            muted -> scope.launch { repo.setMuted(groupId, 0L) }
+                            else -> muting = true
+                        }
+                    }
+                    ProfileAction(R.drawable.ic_edit, "Edit", enabled = canEditInfo) { edit = Edit.Subject }
                 }
                 HorizontalDivider()
                 Column(Modifier.fillMaxWidth().clickable(enabled = canEditInfo) { edit = Edit.Description }.padding(16.dp)) {
@@ -153,6 +199,13 @@ fun GroupInfoScreen(
                     }
                     SwitchRow("Only admins can edit group info", d.locked, !busy) { v ->
                         act("Saved") { repo.groupSetRestrictions(groupId, d.announce, v) }
+                    }
+                }
+                if (!community) {
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth().clickable { onOpenGallery(groupId) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Media, links and docs", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        Text("$shared  ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 HorizontalDivider()
@@ -193,13 +246,18 @@ fun GroupInfoScreen(
             }
             item {
                 HorizontalDivider(Modifier.padding(top = 8.dp))
-                TextButton(onClick = { edit = Edit.Leave }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Text("Leave group", color = MaterialTheme.colorScheme.error)
-                }
+                Text(
+                    "Leave group",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.fillMaxWidth().clickable { edit = Edit.Leave }.padding(16.dp),
+                )
+                DangerRows(groupId, null, "", d.subject, onChatDeleted)
             }
         }
     }
 
+    if (muting) com.classic.whatsapp.ui.MuteDialog(listOf(groupId), onDismiss = { muting = false })
     if (photo) PhotoViewerDialog(groupId, details?.subject.orEmpty().ifBlank { chat?.displayTitle.orEmpty() }, onDismiss = { photo = false })
 
     memberMenu?.let { m ->

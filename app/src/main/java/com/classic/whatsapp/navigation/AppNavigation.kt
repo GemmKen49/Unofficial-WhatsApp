@@ -297,7 +297,14 @@ private fun MainScaffold() {
                     GroupInfoScreen(
                         groupId = Uri.decode(entry.arguments?.getString("id").orEmpty()),
                         onBack = { nav.popBackStack() },
-                        onMessage = { id -> nav.navigate("chat/${Uri.encode(id)}") { popUpTo(GROUP_INFO) { inclusive = true } } },
+                        onMessage = { id ->
+                            // Came from that chat: go back to it rather than stacking a second copy.
+                            val prev = nav.previousBackStackEntry
+                            if (prev?.destination?.route == CHAT && Uri.decode(prev.arguments?.getString("id").orEmpty()) == id) nav.popBackStack()
+                            else nav.navigate("chat/${Uri.encode(id)}") { popUpTo(GROUP_INFO) { inclusive = true } }
+                        },
+                        onOpenGallery = { id -> nav.navigate("gallery/${Uri.encode(id)}") },
+                        onChatDeleted = { nav.popBackStack(CHATS, false) },
                         onOpenInfo = { id -> nav.navigate("contact/${Uri.encode(id)}") },
                         onLeft = { nav.popBackStack(CHAT, inclusive = true) },
                     )
@@ -308,6 +315,7 @@ private fun MainScaffold() {
                     GroupInfoScreen(
                         groupId = Uri.decode(entry.arguments?.getString("id").orEmpty()),
                         title = "Community info",
+                        onChatDeleted = { nav.popBackStack(CHATS, false) },
                         onBack = { nav.popBackStack() },
                         onMessage = { id -> nav.navigate("chat/${Uri.encode(id)}") },
                         onOpenInfo = { id -> nav.navigate("contact/${Uri.encode(id)}") },
@@ -362,6 +370,12 @@ private fun MainScaffold() {
                         chatId = Uri.decode(entry.arguments?.getString("chatId").orEmpty()),
                         messageId = Uri.decode(entry.arguments?.getString("id").orEmpty()),
                         onBack = { nav.popBackStack() },
+                        onViewInChat = { msg ->
+                            val chat = Uri.decode(entry.arguments?.getString("chatId").orEmpty())
+                            com.classic.whatsapp.ui.conversation.ChatJump.target = chat to msg
+                            val kind = if (chat.endsWith("@newsletter")) "channel" else "chat"
+                            nav.navigate("$kind/${Uri.encode(chat)}") { popUpTo(CHATS) }
+                        },
                     )
                 }
             }

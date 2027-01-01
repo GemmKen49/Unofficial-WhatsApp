@@ -166,6 +166,8 @@ pub struct PostReactions {
     /// The server's own id of the post (0 = unknown); channel reactions are addressed by it.
     pub server_id: u64,
     pub reactions: Vec<ReactionCount>,
+    /// The post was deleted by the channel.
+    pub deleted: bool,
 }
 
 /// One member of a group, as reported by the server.
@@ -871,6 +873,7 @@ impl Engine {
                     timestamp_secs: p.timestamp,
                     server_id: p.server_id,
                     reactions: p.reactions,
+                    deleted: p.deleted,
                 })
                 .collect())
         })
@@ -1546,7 +1549,8 @@ impl Engine {
         let media_type = media_type_of(&media.kind)?;
         // Channel (newsletter) media is not end-to-end encrypted: no media key, only the SHA-256 of the plain file.
         // 0.8.0 builds the parameters through validated constructors (they return a Result).
-        let params = if media.media_key.is_empty() {
+        let params = // Channel media is not encrypted, even when a post carries a key: there is then no encrypted-file checksum.
+            if media.media_key.is_empty() || media.file_enc_sha256.is_empty() {
             DownloadParams::plaintext(media.direct_path.clone(), &media.file_sha256, media.file_length, media_type)
                 .map_err(|e| EngineError::Internal(e.to_string()))?
         } else {
@@ -1673,6 +1677,16 @@ async fn run_bot(
                     l.on_event(EngineEvent::MessageRevoked {
                         chat_id: info.source.chat.to_string(),
                         message_id: target,
+                    });
+                    return;
+                }
+                // A deleted channel post arrives as an empty message under its own id.
+                if info.edit == whatsapp_rust::wacore::types::message::EditAttribute::AdminRevoke
+                    && info.source.chat.to_string().ends_with("@newsletter")
+                {
+                    l.on_event(EngineEvent::MessageRevoked {
+                        chat_id: info.source.chat.to_string(),
+                        message_id: info.id.to_string(),
                     });
                     return;
                 }
@@ -1894,6 +1908,7 @@ struct HistPost {
     server_id: u64,
     timestamp: u64,
     reactions: Vec<ReactionCount>,
+    deleted: bool,
 }
 
 /// Channel history asked the way WhatsApp Web, Baileys and whatsmeow ask for it: addressed to the server (not to the
@@ -1959,7 +1974,9 @@ async fn channel_history(
                     }
                 }
             }
-            out.push(HistPost { message_id, server_id, timestamp, reactions });
+            // edit="8" marks a revoked post.
+            let deleted = m.get_attr("edit").is_some_and(|v| v.as_str() == "8");
+            out.push(HistPost { message_id, server_id, timestamp, reactions, deleted });
         }
     }
     Ok(out)
@@ -2140,7 +2157,7 @@ fn parse_live_update(dbg: &str) -> Option<(String, Vec<PostReactions>)> {
             }
             c = tail;
         }
-        posts.push(PostReactions { message_id: server_id.to_string(), timestamp_secs: 0, server_id, reactions });
+        posts.push(PostReactions { message_id: server_id.to_string(), timestamp_secs: 0, server_id, reactions, deleted: false });
         rest = &after[next.max(9)..];
     }
     if posts.is_empty() { None } else { Some((chat, posts)) }

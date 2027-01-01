@@ -138,6 +138,14 @@ fun ChannelScreen(chatId: String, onBack: () -> Unit, onViewMedia: (String) -> U
             )
         }
         val feedState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val jump = com.classic.whatsapp.ui.conversation.ChatJump.target
+        LaunchedEffect(jump, messages.size) {
+            val (chat, id) = jump ?: return@LaunchedEffect
+            if (chat != chatId || messages.isEmpty()) return@LaunchedEffect
+            val idx = messages.indexOfFirst { it.messageId == id }
+            if (idx >= 0) feedState.scrollToItem(messages.lastIndex - idx)
+            com.classic.whatsapp.ui.conversation.ChatJump.target = null
+        }
         if (messages.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text("No posts received yet.", style = MaterialTheme.typography.bodyMedium)

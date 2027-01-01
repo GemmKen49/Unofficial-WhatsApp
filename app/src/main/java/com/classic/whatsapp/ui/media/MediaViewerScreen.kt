@@ -60,7 +60,7 @@ private fun isViewable(m: MessageEntity) =
 
 /** Full-screen viewer for the downloaded photos and videos of one chat: swipe between them, pinch to zoom. */
 @Composable
-fun MediaViewerScreen(chatId: String, messageId: String, onBack: () -> Unit) {
+fun MediaViewerScreen(chatId: String, messageId: String, onBack: () -> Unit, onViewInChat: (String) -> Unit) {
     val app = LocalContext.current.applicationContext as ClassicApp
     val all by androidx.compose.runtime.remember(chatId) { app.repo.messages(chatId) }.collectAsState(initial = null as List<MessageEntity>?)
     val list = all
@@ -74,11 +74,11 @@ fun MediaViewerScreen(chatId: String, messageId: String, onBack: () -> Unit) {
         Box(Modifier.fillMaxSize().background(Color.Black))
         return
     }
-    Viewer(items, messageId, onBack)
+    Viewer(items, messageId, onBack, onViewInChat)
 }
 
 @Composable
-private fun Viewer(items: List<MessageEntity>, startId: String, onBack: () -> Unit) {
+private fun Viewer(items: List<MessageEntity>, startId: String, onBack: () -> Unit, onViewInChat: (String) -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as ClassicApp
     val scope = rememberCoroutineScope()
@@ -151,6 +151,7 @@ private fun Viewer(items: List<MessageEntity>, startId: String, onBack: () -> Un
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
+                    TextButton(onClick = { onViewInChat(current.messageId) }) { Text("View in chat", color = Color.White) }
                     TextButton(onClick = {
                         scope.launch {
                             val folder = withContext(Dispatchers.IO) {

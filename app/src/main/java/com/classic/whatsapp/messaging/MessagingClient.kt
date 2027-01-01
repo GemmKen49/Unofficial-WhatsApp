@@ -18,7 +18,7 @@ data class PollCreatedInfo(val messageId: String, val secret: ByteArray)
 
 class PollVoteInfo(val voterId: String, val payload: ByteArray, val iv: ByteArray)
 
-data class PostReactionsInfo(val messageId: String, val timestampSecs: Long, val serverId: Long, val counts: List<Pair<String, Long>>)
+data class PostReactionsInfo(val messageId: String, val timestampSecs: Long, val serverId: Long, val counts: List<Pair<String, Long>>, val deleted: Boolean = false)
 
 data class BusinessProfileInfo(
     val description: String,

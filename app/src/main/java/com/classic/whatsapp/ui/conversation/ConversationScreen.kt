@@ -265,6 +265,20 @@ fun ConversationScreen(
             if (it is androidx.compose.foundation.interaction.DragInteraction.Start) catchingUp = false
         }
     }
+    LaunchedEffect(ChatJump.target, messages.size) {
+        val (chatOf, id) = ChatJump.target ?: return@LaunchedEffect
+        if (chatOf != chatId || messages.isEmpty()) return@LaunchedEffect
+        val idx = messages.indexOfFirst { it.messageId == id || it.albumId == id }
+        if (idx >= 0) {
+            // Let the first layout settle, or its own positioning would win.
+            androidx.compose.runtime.withFrameNanos { }
+            androidx.compose.runtime.withFrameNanos { }
+            catchingUp = false
+            flashId = messages[idx].messageId
+            listState.scrollToItem(messages.lastIndex - idx)
+        }
+        ChatJump.target = null
+    }
     LaunchedEffect(newest?.messageId) {
         val n = newest ?: return@LaunchedEffect
         val prev = lastNewestId
@@ -274,6 +288,7 @@ fun ConversationScreen(
         val rekeyed = prevIdx < 0 // e.g. a pending message got its real id: not a new message
         val added = if (rekeyed) 0 else messages.lastIndex - prevIdx
         val atBottom = listState.firstVisibleItemIndex <= added // the old newest message has moved down by `added`
+        if (ChatJump.target?.first == chatId) return@LaunchedEffect // going to a particular message instead
         if (atBottom || catchingUp || (!rekeyed && n.fromMe)) {
             catchingUp = true
             listState.animateScrollToItem(0)
@@ -574,38 +589,18 @@ fun ConversationScreen(
                 pinIdx++
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { listBounds = it.boundsInWindow() }) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            reverseLayout = true,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            itemsIndexed(messages.asReversed(), key = { _, m -> m.messageId }) { i, m ->
-              Column(Modifier.fillMaxWidth()) {
-                val reversedMessages = messages.asReversed()
-                val older = reversedMessages.getOrNull(i + 1) // the message before this one in time
-                val newer = reversedMessages.getOrNull(i - 1)
-                if (older == null || !sameDay(older.timestamp, m.timestamp)) DayDivider(dayLabel(m.timestamp))
-                if (m.messageId == unreadDivider?.first) UnreadDivider(unreadDivider?.second ?: 0)
-                SwipeToAct(
-                    enabled = !selecting && m.kind != "deleted",
-                    onReply = { if (canReply(m)) replyTo = m },
-                    onForward = {
-                        if (canForward(m)) forward(listOf(m))
-                        else Toast.makeText(ctx, "Nothing to forward (download the media first)", Toast.LENGTH_SHORT).show()
-                    },
-                ) {
+        // [preview]: the copy shown on the message info page (no selection, menu or highlight).
+        val messageBubble: @Composable (MessageEntity, Boolean) -> Unit = { m, preview ->
                     Bubble(
                         m,
                         isGroup = chat?.isGroup == true,
                         downloading = m.messageId in downloading,
-                        selected = m.messageId in selected,
+                        selected = !preview && m.messageId in selected,
                         player = playerState,
-                        onTap = { onTap(m) },
+                        onTap = { if (preview) infoFor = null; onTap(m) },
                         onLong = { measure ->
-                            if (selecting) toggleSelect(m.messageId)
+                            if (preview) Unit
+                            else if (selecting) toggleSelect(m.messageId)
                             else scope.launch {
                                 // The keyboard goes away on a long press; wait for it, so the menu is placed against the
                                 // bubble's final position (it was placed against the old one before).
@@ -619,17 +614,17 @@ fun ConversationScreen(
                             }
                         },
                         onPlay = { playAudio(m) },
-                        onSender = { onOpenInfo(m.senderId) },
-                        onMention = { onOpenInfo(it) },
+                        onSender = { infoFor = null; onOpenInfo(m.senderId) },
+                        onMention = { infoFor = null; onOpenInfo(it) },
                         onSenderPicture = {
                             com.classic.whatsapp.ui.PersonCard.show(m.senderId, cleanName(m.senderName).ifBlank { m.senderId.substringBefore('@') })
                         },
-                        highlighted = m.messageId == currentHit?.messageId || m.messageId == menuFor?.first?.messageId || m.messageId == flashId || (flashAlbum != null && m.albumId == flashAlbum),
+                        highlighted = !preview && (m.messageId == currentHit?.messageId || m.messageId == menuFor?.first?.messageId || m.messageId == flashId || (flashAlbum != null && m.albumId == flashAlbum)),
                         mentionNames = mentionNames,
-                        pillBelow = !readerStacks[m.messageId].isNullOrEmpty(),
                         showAvatar = chat?.isGroup == true && !m.fromMe && m.messageId in chainStarts,
                         showSender = m.messageId in chainStarts,
                         onReplyClick = {
+                            if (preview) infoFor = null // the quote leads back into the chat
                             if (m.replyToChat == "status@broadcast") {
                                 // A reply to a status: open the status while it exists (24 h), else say it expired.
                                 scope.launch {
@@ -652,6 +647,42 @@ fun ConversationScreen(
                         onVote = { sel -> scope.launch { repo.votePoll(chatId, m, sel) } },
                         onReactions = { reactionsFor = m },
                     )
+        }
+    infoFor?.let { m ->
+        MessageInfoScreen(
+            m,
+            isGroup = chat?.isGroup == true,
+            nameOf = { jid -> mentionNames[userOf(jid)] ?: userOf(jid) },
+            // The live row, so a reaction or tick that arrives while the page is open shows up.
+            preview = { messageBubble(messages.firstOrNull { it.messageId == m.messageId } ?: m, true) },
+            onDismiss = { infoFor = null },
+        )
+    }
+
+            Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { listBounds = it.boundsInWindow() }) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            reverseLayout = true,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            itemsIndexed(messages.asReversed(), key = { _, m -> m.messageId }) { i, m ->
+              Column(Modifier.fillMaxWidth()) {
+                val reversedMessages = messages.asReversed()
+                val older = reversedMessages.getOrNull(i + 1) // the message before this one in time
+                val newer = reversedMessages.getOrNull(i - 1)
+                if (older == null || !sameDay(older.timestamp, m.timestamp)) DayDivider(dayLabel(m.timestamp))
+                if (m.messageId == unreadDivider?.first) UnreadDivider(unreadDivider?.second ?: 0)
+                SwipeToAct(
+                    enabled = !selecting && m.kind != "deleted",
+                    onReply = { if (canReply(m)) replyTo = m },
+                    onForward = {
+                        if (canForward(m)) forward(listOf(m))
+                        else Toast.makeText(ctx, "Nothing to forward (download the media first)", Toast.LENGTH_SHORT).show()
+                    },
+                ) {
+                    messageBubble(m, false)
                 }
                 // Group: each member's marker under the last message of mine they read. It sits OUTSIDE the swipe box
                 // (a box stacks its children, which put the markers on top of the bubble).
@@ -661,8 +692,8 @@ fun ConversationScreen(
                         nameOf = { jid ->
                             cleanName(messages.firstOrNull { it.senderId == jid && it.senderName.isNotBlank() }?.senderName.orEmpty()).ifBlank { userOf(jid) }
                         },
-                        reactions = if (m.kind == "deleted") "" else m.reactions,
-                        onReactions = { reactionsFor = m },
+                        // With a reaction pill hanging under the bubble, the pictures move up beside it.
+                        besidePill = m.reactions.isNotBlank() && m.kind != "deleted",
                     )
                 }
               }
@@ -828,6 +859,10 @@ fun ConversationScreen(
                 OutlinedTextField(
                     value = draftValue,
                     onValueChange = { draftValue = it; draft = it.text; repo.notifyTyping(chatId, it.text.isNotBlank() && editing == null) },
+                    visualTransformation = MentionHighlight(
+                        mentionPicks.keys.toList() + if (mentionAllPicked) listOf("@all") else emptyList(),
+                        MaterialTheme.colorScheme.primary,
+                    ),
                     placeholder = { Text("Message") },
                     maxLines = 5,
                     modifier = Modifier.weight(1f),
@@ -961,20 +996,7 @@ fun ConversationScreen(
             dismissButton = { TextButton(onClick = { reactFor = null }) { Text("Close") } },
         )
     }
-    infoFor?.let { m ->
-        MessageInfoScreen(
-            m,
-            isGroup = chat?.isGroup == true,
-            nameOf = { jid -> mentionNames[userOf(jid)] ?: userOf(jid) },
-            // The live row, so a reaction that arrives while the page is open shows up.
-            reactions = messages.firstOrNull { it.messageId == m.messageId }?.reactions ?: m.reactions,
-            // Drawn after the page, so the list opens on top of it.
-            onReactions = { reactionsFor = messages.firstOrNull { it.messageId == m.messageId } ?: m },
-            onDismiss = { infoFor = null },
-        )
-    }
-
-    // Names by user id and by number: a reaction may arrive under either.
+// Names by user id and by number: a reaction may arrive under either.
     val reactorNames = remember(mentionNames, members) {
         mentionNames + members.filter { it.phone.isNotBlank() }.mapNotNull { mem -> mentionNames[userOf(mem.jid)]?.let { mem.phone to it } }
     }
@@ -1161,8 +1183,6 @@ private fun Bubble(
     onPlay: () -> Unit,
     onSender: () -> Unit,
     onSenderPicture: () -> Unit,
-    /** True when the row under the bubble draws the reaction pill instead. */
-    pillBelow: Boolean = false,
     onMention: (String) -> Unit,
     highlighted: Boolean = false,
     showAvatar: Boolean = false,
@@ -1174,7 +1194,7 @@ private fun Bubble(
 ) {
     val bubbleCtx = LocalContext.current
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val hasReactions = m.reactions.isNotBlank() && m.kind != "deleted" && !pillBelow
+    val hasReactions = m.reactions.isNotBlank() && m.kind != "deleted"
     Row(
         // The whole row is the touch target (like WhatsApp), not just the bubble.
         Modifier.fillMaxWidth()

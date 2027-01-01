@@ -150,7 +150,7 @@ class RustMessagingClient(private val dataDir: File) : MessagingClient {
     override suspend fun channelReactions(chatId: String, count: Int): List<PostReactionsInfo> =
         withContext(Dispatchers.IO) {
             engine.channelReactions(chatId, count.toUInt()).map { p ->
-                PostReactionsInfo(p.messageId, p.timestampSecs.toLong(), p.serverId.toLong(), p.reactions.map { it.emoji to it.count.toLong() })
+                PostReactionsInfo(p.messageId, p.timestampSecs.toLong(), p.serverId.toLong(), p.reactions.map { it.emoji to it.count.toLong() }, p.deleted)
             }
         }
 
