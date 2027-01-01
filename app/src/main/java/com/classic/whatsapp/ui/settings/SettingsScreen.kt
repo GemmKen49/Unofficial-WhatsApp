@@ -50,6 +50,21 @@ fun SettingsScreen(onBack: () -> Unit, onHidden: () -> Unit, onPrivacy: () -> Un
 
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
+                Text("Open WhatsApp links", style = MaterialTheme.typography.titleMedium)
+                Text("In the next screen, tap \"Add link\" and tick the WhatsApp addresses.", style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = {
+                ctx.startActivity(
+                    android.content.Intent(
+                        android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
+                        android.net.Uri.parse("package:${ctx.packageName}"),
+                    ),
+                )
+            }) { Text("Set up") }
+        }
+
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
                 Text("Hidden chats", style = MaterialTheme.typography.titleMedium)
                 Text("Chats you hid; they come back on their own with a new message.", style = MaterialTheme.typography.bodySmall)
             }

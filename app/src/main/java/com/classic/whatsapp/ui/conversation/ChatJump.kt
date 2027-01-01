@@ -8,3 +8,8 @@ import androidx.compose.runtime.setValue
 object ChatJump {
     var target by mutableStateOf<Pair<String, String>?>(null)
 }
+
+/** Where each chat was left (message id, pixel offset), until the app is started afresh. Absent: at the newest. */
+object ScrollMemory {
+    val at = HashMap<String, Pair<String, Int>>()
+}

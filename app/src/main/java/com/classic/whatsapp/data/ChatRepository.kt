@@ -1087,6 +1087,31 @@ if (m.mentions.isNotBlank() && !m.forwarded) {
 
     suspend fun groupDetails(groupId: String): GroupDetailsInfo = client.groupDetails(groupId)
 
+    suspend fun groupSetPermission(groupId: String, key: String, value: Long) = client.groupSetPermission(groupId, key, value)
+
+    suspend fun inviteInfo(code: String, channel: Boolean) = client.inviteInfo(code, channel)
+
+    /** Joins or follows and makes sure there is a row to open. False: waiting for an admin. */
+    suspend fun acceptInvite(code: String, target: com.classic.whatsapp.messaging.InviteTarget, channel: Boolean): Boolean {
+        val joined = client.acceptInvite(code, target.jid, channel)
+        if (joined) {
+            if (channel) syncChannels()
+            if (dao.getChat(target.jid) == null) {
+                dao.upsertChat(ChatEntity(target.jid, target.name.ifBlank { if (channel) "Channel" else "Group" }, true, "", System.currentTimeMillis(), 0))
+            }
+        }
+        return joined
+    }
+
+    /** The name to show for an "@<digits>" mention outside its chat: contact, chat, last seen push name, number. */
+    suspend fun mentionName(user: String): String {
+        for (jid in listOf("$user@s.whatsapp.net", "$user@lid")) {
+            val found = reactor(jid, emptyMap()).first
+            if (found.any { it.isLetter() } && found != "Unknown member") return found
+        }
+        return dao.pushName(user)?.takeIf { it.isNotBlank() } ?: user
+    }
+
     suspend fun groupSetSubject(groupId: String, subject: String) {
         client.groupSetSubject(groupId, subject)
         dao.setTitle(groupId, subject)

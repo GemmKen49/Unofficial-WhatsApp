@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ChatDao {
+    @Query("SELECT senderName FROM messages WHERE senderName != '' AND (senderId LIKE :user || '@%' OR senderId LIKE :user || ':%') ORDER BY timestamp DESC LIMIT 1")
+    suspend fun pushName(user: String): String?
+
     @Query("SELECT * FROM chats WHERE hidden = 0 AND chatId != 'status@broadcast' AND chatId NOT LIKE '%@newsletter' ORDER BY lastTimestamp DESC")
     fun observeChats(): Flow<List<ChatEntity>>
 

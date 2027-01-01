@@ -13,8 +13,8 @@ android {
         applicationId = "com.classic.whatsapp"
         minSdk = 31
         targetSdk = 35
-        versionCode = 47
-        versionName = "0.36.0"
+        versionCode = 48
+        versionName = "0.37.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     // One fixed key for every CI build, so updates install over the old version.

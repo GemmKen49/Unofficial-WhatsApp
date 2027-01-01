@@ -1,6 +1,8 @@
 package com.classic.whatsapp.ui.contactinfo
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -41,8 +43,9 @@ internal fun galleryKind(m: MessageEntity): Int? = when {
 }
 
 /** Everything shared in one chat: a 3-column square grid, one link per row, documents two to a row. Newest first. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ChatGalleryScreen(chatId: String, onBack: () -> Unit, onOpenMedia: (String) -> Unit) {
+fun ChatGalleryScreen(chatId: String, onBack: () -> Unit, onOpenMedia: (String) -> Unit, onJump: (String) -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as ClassicApp
     val scope = rememberCoroutineScope()
@@ -71,7 +74,7 @@ fun ChatGalleryScreen(chatId: String, onBack: () -> Unit, onOpenMedia: (String) 
                 items(shown, key = { it.messageId }) { m ->
                     Box(
                         Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { if (hasFile(m)) onOpenMedia(m.messageId) else download(m) },
+                            .combinedClickable(onLongClick = { onJump(m.messageId) }) { if (hasFile(m)) onOpenMedia(m.messageId) else download(m) },
                         contentAlignment = Alignment.Center,
                     ) {
                         val path = if (m.kind == "image" && hasFile(m)) m.mediaPath else m.thumbPath
@@ -83,8 +86,10 @@ fun ChatGalleryScreen(chatId: String, onBack: () -> Unit, onOpenMedia: (String) 
             }
             1 -> LazyColumn {
                 val links = shown.flatMap { m -> urlRegex.findAll(m.text).mapIndexed { i, hit -> "${m.messageId}/$i" to hit.value }.toList() }
-                items(links, key = { it.first }) { (_, url) ->
-                    LinkText(url, MaterialTheme.typography.bodyMedium, Modifier.fillMaxWidth().padding(16.dp))
+                items(links, key = { it.first }) { (key, url) ->
+                    Box(Modifier.fillMaxWidth().combinedClickable(onLongClick = { onJump(key.substringBeforeLast('/')) }) {}.padding(16.dp)) {
+                        LinkText(url, MaterialTheme.typography.bodyMedium)
+                    }
                     HorizontalDivider()
                 }
             }
@@ -98,9 +103,12 @@ fun ChatGalleryScreen(chatId: String, onBack: () -> Unit, onOpenMedia: (String) 
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = MaterialTheme.shapes.medium,
-                        onClick = { if (hasFile(m)) openFile(ctx, m.mediaPath, m.mimeType) else download(m) },
                     ) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Column(
+                            Modifier.fillMaxWidth().combinedClickable(onLongClick = { onJump(m.messageId) }) {
+                                if (hasFile(m)) openFile(ctx, m.mediaPath, m.mimeType) else download(m)
+                            }.padding(12.dp),
+                        ) {
                             Text(m.fileName.ifBlank { "File" }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                             Text(MediaFiles.formatSize(m.fileLength), style = MaterialTheme.typography.labelSmall)
                         }

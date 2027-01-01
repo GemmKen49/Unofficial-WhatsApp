@@ -179,7 +179,13 @@ fun LinkText(
 
 /** A short quoted line with mention pills. It takes no touches, so the box around it gets them all. */
 @Composable
-fun LinkTextPlain(text: String, pills: List<Pair<String, String?>>, modifier: Modifier = Modifier, maxLines: Int = 2) {
+fun LinkTextPlain(
+    text: String,
+    pills: List<Pair<String, String?>>,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 2,
+    style: TextStyle? = null,
+) {
     val color = MaterialTheme.colorScheme.primary
     val annotated = buildAnnotatedString {
         append(text)
@@ -191,5 +197,5 @@ fun LinkTextPlain(text: String, pills: List<Pair<String, String?>>, modifier: Mo
             }
         }
     }
-    Text(annotated, style = MaterialTheme.typography.bodySmall, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = modifier)
+    Text(annotated, style = style ?: MaterialTheme.typography.bodySmall, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = modifier)
 }

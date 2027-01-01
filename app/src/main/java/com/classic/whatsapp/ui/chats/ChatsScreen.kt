@@ -258,7 +258,7 @@ fun ChatsScreen(
                                 when {
                                     selecting -> selectedChats = if (c.chatId in selectedChats) selectedChats - c.chatId else selectedChats + c.chatId
                                     c.chatId.endsWith("@newsletter") -> onOpen(c.chatId)
-                                    else -> com.classic.whatsapp.ui.PersonCard.show(c.chatId, c.displayTitle)
+                                    else -> com.classic.whatsapp.ui.PersonCard.show(c.chatId, c.displayTitle.ifBlank { "Unknown" })
                                 }
                             },
                         )
@@ -492,6 +492,7 @@ private fun EmptyState(text: String) {
 @Composable
 private fun ChatRow(c: ChatEntity, onClick: () -> Unit, onLongClick: () -> Unit, onAvatar: () -> Unit, selected: Boolean = false, pinned: Boolean = false) {
     val unread = c.unread > 0
+    val label = chatLabel(c)
     Row(
         Modifier.fillMaxWidth()
             .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
@@ -500,24 +501,23 @@ private fun ChatRow(c: ChatEntity, onClick: () -> Unit, onLongClick: () -> Unit,
     ) {
         Avatar(
             c.chatId,
-            c.displayTitle,
+            label,
             Modifier.padding(end = 12.dp).size(48.dp).combinedClickable(onClick = onAvatar, onLongClick = onLongClick),
         )
         Column(Modifier.weight(1f)) {
             Text(
-                c.displayTitle,
+                label,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (unread) FontWeight.Bold else null,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
+            com.classic.whatsapp.ui.MentionPreview(
                 c.lastText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = if (unread) FontWeight.Medium else null,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                MaterialTheme.typography.bodyMedium.copy(
+                    color = if (unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (unread) FontWeight.Medium else null,
+                ),
             )
         }
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 12.dp)) {
@@ -614,6 +614,21 @@ private fun SelectionBar(
         },
         dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
     )
+}
+
+/** A person's row title: name, else number, else @username, else "Unknown". Groups and channels keep theirs. */
+@Composable
+private fun chatLabel(c: ChatEntity): String {
+    if (c.isGroup || c.chatId.endsWith("@newsletter")) return c.displayTitle.ifBlank { "Unknown" }
+    val avatars = (LocalContext.current.applicationContext as ClassicApp).avatars
+    // A title without any letter is only a number or an anonymous id standing in for a missing name.
+    val name = c.customName.ifBlank { c.title.takeIf { t -> t.any { it.isLetter() } && !t.contains('@') }.orEmpty() }
+    val number = if (c.chatId.endsWith("@s.whatsapp.net")) c.chatId.substringBefore('@') else avatars.phoneOf(c.chatId).orEmpty()
+    return when {
+        name.isNotBlank() -> name
+        number.isNotBlank() -> "+$number"
+        else -> avatars.usernameOf(c.chatId)?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Unknown"
+    }
 }
 
 private val UnreadGreen = Color(0xFF25D366)

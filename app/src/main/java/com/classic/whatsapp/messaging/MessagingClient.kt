@@ -39,7 +39,16 @@ data class GroupDetailsInfo(
     val announce: Boolean,
     val locked: Boolean,
     val members: List<GroupMemberInfo>,
+    val membersAdd: Boolean = false,
+    val membersLink: Boolean = false,
+    val membersHistory: Boolean = false,
+    val approval: Boolean = false,
+    val adminReports: Boolean = false,
+    val ephemeralSecs: Long = 0,
 )
+
+/** What a group or channel invite link points to. */
+data class InviteTarget(val jid: String, val name: String, val members: Long)
 
 /** Where a profile picture can be downloaded; [id] changes when the picture changes. */
 data class ProfilePictureRef(val id: String, val url: String)
@@ -117,6 +126,10 @@ interface MessagingClient {
     suspend fun channelPostServerId(chatId: String, messageId: String, timestampSecs: Long): Long
 
     suspend fun groupDetails(groupId: String): GroupDetailsInfo
+    suspend fun groupSetPermission(groupId: String, key: String, value: Long)
+    suspend fun inviteInfo(code: String, channel: Boolean): InviteTarget
+    /** False: an admin still has to approve the request. */
+    suspend fun acceptInvite(code: String, jid: String, channel: Boolean): Boolean
     suspend fun groupSetSubject(groupId: String, subject: String)
     suspend fun groupSetDescription(groupId: String, description: String)
 

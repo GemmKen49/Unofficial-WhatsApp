@@ -8,7 +8,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.classic.whatsapp.ui.Avatar
@@ -18,16 +17,10 @@ import com.classic.whatsapp.ui.Avatar
 internal fun ReaderStack(
     readers: List<String>,
     nameOf: (String) -> String,
-    /** The bubble above has a reaction pill: sit on its line, at the other side, without moving it. */
-    besidePill: Boolean = false,
 ) {
     if (readers.isEmpty()) return
     Row(
-        Modifier.layout { measurable, constraints ->
-            val placed = measurable.measure(constraints)
-            val up = if (besidePill) 12.dp.roundToPx() else 0
-            layout(placed.width, (placed.height - up).coerceAtLeast(0)) { placed.place(0, -up) }
-        }.fillMaxWidth().padding(end = 14.dp, top = 2.dp, bottom = 2.dp),
+        Modifier.fillMaxWidth().padding(end = 14.dp, top = 2.dp, bottom = 2.dp),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {

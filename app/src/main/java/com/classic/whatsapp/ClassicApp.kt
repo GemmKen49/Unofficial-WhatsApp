@@ -55,6 +55,9 @@ class ClassicApp : Application() {
     /** Chat id requested by a notification tap; consumed by the navigation host. */
     val openRequest = MutableStateFlow<String?>(null)
 
+    /** A WhatsApp link waiting to be opened. */
+    val linkRequest = MutableStateFlow<String?>(null)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Lives as long as the app: for work that must finish even when the screen that started it is gone. */

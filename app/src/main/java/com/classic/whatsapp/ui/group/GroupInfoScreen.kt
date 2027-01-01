@@ -71,6 +71,7 @@ fun GroupInfoScreen(
     val messages by androidx.compose.runtime.remember(groupId) { repo.messages(groupId) }.collectAsState(initial = emptyList())
     val shared = remember(messages) { messages.count { galleryKind(it) != null } }
     var muting by remember { mutableStateOf(false) }
+    var permissions by remember { mutableStateOf(false) }
     val muted = (chat?.mutedUntil ?: 0L) > System.currentTimeMillis()
 
     /** The invite link, through the system share sheet. */
@@ -176,30 +177,9 @@ fun GroupInfoScreen(
                     Text(d.description.ifBlank { if (canEditInfo) "Add a group description" else "No description" })
                 }
                 HorizontalDivider()
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = {
-                        scope.launch {
-                            try {
-                                val link = repo.groupInviteLink(groupId, false)
-                                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Invite link", link))
-                                toast("Invite link copied")
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                toast(e.message ?: "Could not get the invite link")
-                            }
-                        }
-                    }) { Text("Copy invite link") }
-                    if (admin) TextButton(onClick = { edit = Edit.ResetLink }) { Text("Reset link") }
-                }
-                if (admin) {
-                    HorizontalDivider()
-                    SwitchRow("Only admins can send messages", d.announce, !busy) { v ->
-                        act("Saved") { repo.groupSetRestrictions(groupId, v, d.locked) }
-                    }
-                    SwitchRow("Only admins can edit group info", d.locked, !busy) { v ->
-                        act("Saved") { repo.groupSetRestrictions(groupId, d.announce, v) }
-                    }
+                Row(Modifier.fillMaxWidth().clickable { permissions = true }.padding(16.dp)) {
+                    Text("Group permissions", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (!community) {
                     HorizontalDivider()
@@ -211,7 +191,7 @@ fun GroupInfoScreen(
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Members", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    if (admin) TextButton(onClick = { edit = Edit.AddMember }) { Text("Add member") }
+                    if (admin || d.membersAdd) TextButton(onClick = { edit = Edit.AddMember }) { Text("Add member") }
                 }
             }
             // Owner first, then admins, then everybody else; ten members until "Show all" is tapped.
@@ -257,6 +237,27 @@ fun GroupInfoScreen(
         }
     }
 
+    if (permissions && d != null) {
+        GroupPermissionsScreen(
+            d, admin, busy,
+            onSet = { key, value -> act("Saved") { repo.groupSetPermission(groupId, key, value) } },
+            onCopyLink = {
+                        scope.launch {
+                            try {
+                                val link = repo.groupInviteLink(groupId, false)
+                                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Invite link", link))
+                                toast("Invite link copied")
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                toast(e.message ?: "Could not get the invite link")
+                            }
+                        }
+            },
+            onResetLink = { edit = Edit.ResetLink },
+            onDismiss = { permissions = false },
+        )
+    }
     if (muting) com.classic.whatsapp.ui.MuteDialog(listOf(groupId), onDismiss = { muting = false })
     if (photo) PhotoViewerDialog(groupId, details?.subject.orEmpty().ifBlank { chat?.displayTitle.orEmpty() }, onDismiss = { photo = false })
 

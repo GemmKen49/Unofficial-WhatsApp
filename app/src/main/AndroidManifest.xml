@@ -37,6 +37,32 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- WhatsApp links. The web addresses are not ours to verify: they are enabled by hand (Settings, Open by default). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="wa.me" />
+                <data android:host="api.whatsapp.com" />
+                <data android:host="chat.whatsapp.com" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="whatsapp.com" />
+                <data android:host="www.whatsapp.com" />
+                <data android:pathPrefix="/channel/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="whatsapp" />
+            </intent-filter>
             <!-- Share target: files and text from other apps -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

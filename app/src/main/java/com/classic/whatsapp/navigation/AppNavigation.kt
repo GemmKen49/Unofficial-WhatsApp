@@ -355,6 +355,11 @@ private fun MainScaffold() {
                         chatId = chatId,
                         onBack = { nav.popBackStack() },
                         onOpenMedia = { msg -> nav.navigate("media/${Uri.encode(chatId)}/${Uri.encode(msg)}") },
+                        onJump = { msg ->
+                            com.classic.whatsapp.ui.conversation.ChatJump.target = chatId to msg
+                            val kind = if (chatId.endsWith("@newsletter")) "channel" else "chat"
+                            nav.navigate("$kind/${Uri.encode(chatId)}") { popUpTo(CHATS) }
+                        },
                     )
                 }
             }
@@ -380,6 +385,10 @@ private fun MainScaffold() {
                 }
             }
         }
+    }
+
+    com.classic.whatsapp.ui.WhatsAppLinkHost { id ->
+        nav.navigate("${if (id.endsWith("@newsletter")) "channel" else "chat"}/${Uri.encode(id)}") { popUpTo(CHATS) }
     }
 
     com.classic.whatsapp.ui.PersonCardHost(

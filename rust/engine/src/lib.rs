@@ -8,6 +8,7 @@
 
 uniffi::setup_scaffolding!();
 
+use whatsapp_rust::features::{JoinGroupResult, MemberAddMode, MemberLinkMode, MemberShareHistoryMode, MembershipApprovalMode};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -192,6 +193,24 @@ pub struct GroupDetails {
     pub announce: bool,
     pub locked: bool,
     pub members: Vec<GroupMember>,
+    /// Any member may add people / share the invite link / share earlier messages with new members.
+    pub members_add: bool,
+    pub members_link: bool,
+    pub members_history: bool,
+    /// New members wait for an admin.
+    pub approval: bool,
+    /// Members may report messages to the admins.
+    pub admin_reports: bool,
+    /// Disappearing-message timer in seconds, 0 = off.
+    pub ephemeral_secs: u32,
+}
+
+/// What an invite link points to, shown before joining or following.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct InviteInfo {
+    pub jid: String,
+    pub name: String,
+    pub members: u64,
 }
 
 /// A profile picture on the WhatsApp CDN: `id` changes whenever the picture changes, `url` is fetched by the app.
@@ -895,6 +914,12 @@ impl Engine {
                 creation_secs: m.creation_time.map(|t| t as i64).unwrap_or(0),
                 announce: m.is_announcement,
                 locked: m.is_locked,
+                members_add: m.member_add_mode == Some(MemberAddMode::AllMemberAdd),
+                members_link: m.member_link_mode == Some(MemberLinkMode::AllMemberLink),
+                members_history: m.member_share_history_mode == Some(MemberShareHistoryMode::AllMemberShare),
+                approval: m.membership_approval,
+                admin_reports: m.allow_admin_reports,
+                ephemeral_secs: m.ephemeral.as_ref().and_then(|e| e.expiration).unwrap_or(0),
                 members: m
                     .participants
                     .iter()
@@ -1008,6 +1033,92 @@ impl Engine {
                 .await
                 .map_err(|_| EngineError::Internal("Request timed out".into()))?
                 .map_err(|e| EngineError::Internal(error_chain(&e)))
+        })
+    }
+
+    /// One group permission. `value` is 0 / 1, except for "ephemeral" (seconds).
+    pub fn group_set_permission(&self, group_jid: String, key: String, value: u32) -> Result<(), EngineError> {
+        let jid = parse_jid(&group_jid)?;
+        let client = self.connected_client()?;
+        let on = value != 0;
+        runtime().block_on(async move {
+            let fut = async {
+                let g = client.groups();
+                match key.as_str() {
+                    "announce" => g.set_announce(jid.clone(), on).await,
+                    "locked" => g.set_locked(jid.clone(), on).await,
+                    "members_add" => {
+                        let mode = if on { MemberAddMode::AllMemberAdd } else { MemberAddMode::AdminAdd };
+                        g.set_member_add_mode(jid.clone(), mode).await
+                    }
+                    "members_link" => {
+                        let mode = if on { MemberLinkMode::AllMemberLink } else { MemberLinkMode::AdminLink };
+                        g.set_member_link_mode(&jid, mode).await
+                    }
+                    "members_history" => {
+                        let mode = if on { MemberShareHistoryMode::AllMemberShare } else { MemberShareHistoryMode::AdminShare };
+                        g.set_member_share_history_mode(&jid, mode).await
+                    }
+                    "approval" => {
+                        let mode = if on { MembershipApprovalMode::On } else { MembershipApprovalMode::Off };
+                        g.set_membership_approval(jid.clone(), mode).await
+                    }
+                    "admin_reports" => g.set_allow_admin_reports(jid.clone(), on).await,
+                    _ => g.set_ephemeral(jid.clone(), value).await,
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(30), fut)
+                .await
+                .map_err(|_| EngineError::Internal("Request timed out".into()))?
+                .map_err(|e| EngineError::Internal(error_chain(&e)))
+        })
+    }
+
+    /// Looks up a group (chat.whatsapp.com) or channel (whatsapp.com/channel) invite code.
+    pub fn invite_info(&self, code: String, channel: bool) -> Result<InviteInfo, EngineError> {
+        let client = self.connected_client()?;
+        runtime().block_on(async move {
+            let lookup = async {
+                if channel {
+                    let m = client.newsletter().get_metadata_by_invite(&code).await.map_err(|e| error_chain(&e))?;
+                    Ok::<_, String>(InviteInfo { jid: m.jid.to_string(), name: m.name.clone(), members: m.subscriber_count })
+                } else {
+                    let m = client.groups().get_invite_info(&code).await.map_err(|e| error_chain(&e))?;
+                    Ok(InviteInfo {
+                        jid: m.id.to_string(),
+                        name: m.subject.clone().unwrap_or_default(),
+                        members: m.participants.len() as u64,
+                    })
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), lookup)
+                .await
+                .map_err(|_| EngineError::Internal("Invite lookup timed out".into()))?
+                .map_err(EngineError::Internal)
+        })
+    }
+
+    /// Joins the group / follows the channel. False: a group admin still has to approve the request.
+    pub fn accept_invite(&self, code: String, jid: String, channel: bool) -> Result<bool, EngineError> {
+        let target = parse_jid(&jid)?;
+        let client = self.connected_client()?;
+        runtime().block_on(async move {
+            let join = async {
+                if channel {
+                    client.newsletter().join(&target).await.map(|_| true).map_err(|e| error_chain(&e))
+                } else {
+                    client
+                        .groups()
+                        .join_with_invite_code(&code)
+                        .await
+                        .map(|r| matches!(r, JoinGroupResult::Joined(_)))
+                        .map_err(|e| error_chain(&e))
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(30), join)
+                .await
+                .map_err(|_| EngineError::Internal("Joining timed out".into()))?
+                .map_err(EngineError::Internal)
         })
     }
 

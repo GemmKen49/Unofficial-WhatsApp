@@ -18,7 +18,7 @@ private val PIN_ROW = 44.dp
 private fun preview(m: MessageEntity) = m.text.ifBlank { m.kind.replaceFirstChar { it.uppercase() } }
 
 /**
- * Strip under the top bar showing a pinned message (tap: jump to it, then to the next pin). With several pins the arrow
+ * Strip under the top bar showing a pinned message (tap: jump to it; the strip then moves on to the next one above). With several pins the arrow
  * lists them all, one per row.
  */
 @Composable

@@ -160,8 +160,18 @@ class RustMessagingClient(private val dataDir: File) : MessagingClient {
             GroupDetailsInfo(
                 d.id, d.subject, d.description, d.creationSecs, d.announce, d.locked,
                 d.members.map { GroupMemberInfo(it.jid, it.phone, it.username, it.isAdmin, it.isSuperAdmin) },
+                d.membersAdd, d.membersLink, d.membersHistory, d.approval, d.adminReports, d.ephemeralSecs.toLong(),
             )
         }
+
+    override suspend fun groupSetPermission(groupId: String, key: String, value: Long) =
+        withContext(Dispatchers.IO) { engine.groupSetPermission(groupId, key, value.toUInt()) }
+
+    override suspend fun inviteInfo(code: String, channel: Boolean): InviteTarget =
+        withContext(Dispatchers.IO) { engine.inviteInfo(code, channel).let { InviteTarget(it.jid, it.name, it.members.toLong()) } }
+
+    override suspend fun acceptInvite(code: String, jid: String, channel: Boolean): Boolean =
+        withContext(Dispatchers.IO) { engine.acceptInvite(code, jid, channel) }
 
     override suspend fun groupSetSubject(groupId: String, subject: String) =
         withContext(Dispatchers.IO) { engine.groupSetSubject(groupId, subject) }

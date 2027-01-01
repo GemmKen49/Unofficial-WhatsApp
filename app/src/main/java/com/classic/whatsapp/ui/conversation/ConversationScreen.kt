@@ -216,7 +216,6 @@ fun ConversationScreen(
     val pinnedRaw by androidx.compose.runtime.remember(chatId) { repo.pinned(chatId) }.collectAsState(initial = emptyList())
     val pinClock by produceState(System.currentTimeMillis()) { while (true) { delay(20_000); value = System.currentTimeMillis() } }
     val pinnedMessages = remember(pinnedRaw, pinClock) { pinnedRaw.filter { it.pinnedUntil > pinClock } }
-    var pinIdx by remember(chatId) { mutableIntStateOf(0) }
     var pinFor by remember { mutableStateOf<MessageEntity?>(null) }
 
     var fromFilter by remember { mutableStateOf<String?>(null) }
@@ -265,6 +264,30 @@ fun ConversationScreen(
             if (it is androidx.compose.foundation.interaction.DragInteraction.Start) catchingUp = false
         }
     }
+    val latestMessages by rememberUpdatedState(messages)
+    DisposableEffect(chatId) {
+        onDispose {
+            val all = latestMessages
+            if (all.isNotEmpty()) {
+                val index = listState.firstVisibleItemIndex
+                val offset = listState.firstVisibleItemScrollOffset
+                val first = all.getOrNull(all.lastIndex - index)
+                if (first == null || (index == 0 && offset == 0)) ScrollMemory.at.remove(chatId)
+                else ScrollMemory.at[chatId] = first.messageId to offset
+            }
+        }
+    }
+    LaunchedEffect(chatId, messages.isNotEmpty()) {
+        val (id, offset) = ScrollMemory.at[chatId] ?: return@LaunchedEffect
+        if (messages.isEmpty()) return@LaunchedEffect
+        val idx = messages.indexOfFirst { it.messageId == id }
+        if (idx >= 0 && ChatJump.target?.first != chatId) {
+            androidx.compose.runtime.withFrameNanos { }
+            androidx.compose.runtime.withFrameNanos { }
+            listState.scrollToItem(messages.lastIndex - idx, offset)
+        }
+        ScrollMemory.at.remove(chatId)
+    }
     LaunchedEffect(ChatJump.target, messages.size) {
         val (chatOf, id) = ChatJump.target ?: return@LaunchedEffect
         if (chatOf != chatId || messages.isEmpty()) return@LaunchedEffect
@@ -288,7 +311,8 @@ fun ConversationScreen(
         val rekeyed = prevIdx < 0 // e.g. a pending message got its real id: not a new message
         val added = if (rekeyed) 0 else messages.lastIndex - prevIdx
         val atBottom = listState.firstVisibleItemIndex <= added // the old newest message has moved down by `added`
-        if (ChatJump.target?.first == chatId) return@LaunchedEffect // going to a particular message instead
+        // Going to a particular message, or back to where the chat was left, instead.
+        if (ChatJump.target?.first == chatId || chatId in ScrollMemory.at) return@LaunchedEffect
         if (atBottom || catchingUp || (!rekeyed && n.fromMe)) {
             catchingUp = true
             listState.animateScrollToItem(0)
@@ -584,9 +608,17 @@ fun ConversationScreen(
                     scope.launch { listState.animateScrollToItem(messages.lastIndex - idx) }
                 }
             }
-            PinBanner(pinnedMessages, pinIdx, onPick = ::jumpToPin) {
-                pinnedMessages.getOrNull(pinIdx.mod(pinnedMessages.size.coerceAtLeast(1)))?.let { jumpToPin(it) }
-                pinIdx++
+            // The pin shown is the next one above what is on screen; with none above, the newest pin again.
+            val pinShown by remember(chatId, pinnedMessages) {
+                derivedStateOf {
+                    val places = pinnedMessages.mapIndexed { i, p -> i to messages.indexOfFirst { it.messageId == p.messageId } }
+                        .filter { it.second >= 0 }
+                    val oldestOnScreen = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.let { messages.lastIndex - it.index } ?: messages.size
+                    (places.filter { it.second < oldestOnScreen }.maxByOrNull { it.second } ?: places.maxByOrNull { it.second })?.first ?: 0
+                }
+            }
+            PinBanner(pinnedMessages, pinShown, onPick = ::jumpToPin) {
+                pinnedMessages.getOrNull(pinShown)?.let { jumpToPin(it) }
             }
         }
         // [preview]: the copy shown on the message info page (no selection, menu or highlight).
@@ -692,8 +724,6 @@ fun ConversationScreen(
                         nameOf = { jid ->
                             cleanName(messages.firstOrNull { it.senderId == jid && it.senderName.isNotBlank() }?.senderName.orEmpty()).ifBlank { userOf(jid) }
                         },
-                        // With a reaction pill hanging under the bubble, the pictures move up beside it.
-                        besidePill = m.reactions.isNotBlank() && m.kind != "deleted",
                     )
                 }
               }

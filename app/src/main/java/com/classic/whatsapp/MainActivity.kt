@@ -26,7 +26,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) com.classic.whatsapp.ui.chats.StripMemory.reset() // a new session
+        if (savedInstanceState == null) { // a new session
+            com.classic.whatsapp.ui.chats.StripMemory.reset()
+            com.classic.whatsapp.ui.conversation.ScrollMemory.at.clear()
+        }
         handleIntent(intent)
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -58,6 +61,12 @@ class MainActivity : ComponentActivity() {
             if (i.getBooleanExtra(com.classic.whatsapp.calls.EXTRA_CALL_ANSWER, false)) app.calls.answerRequested.value = true
         }
         i.getStringExtra(Notifier.EXTRA_CHAT_ID)?.let { app.openRequest.value = it }
+
+        // A WhatsApp link opened from elsewhere.
+        if (i.action == Intent.ACTION_VIEW) {
+            i.data?.let { app.linkRequest.value = it.toString() }
+            setIntent(Intent(this, MainActivity::class.java))
+        }
 
         // Another app shared files/text with us (ACTION_SEND / ACTION_SEND_MULTIPLE).
         if (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE) {
